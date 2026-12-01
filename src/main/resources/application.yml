@@ -18,8 +18,30 @@ nts:
     connect-timeout: ${NTS_BUSINESS_CONNECT_TIMEOUT:2s}
     response-timeout: ${NTS_BUSINESS_RESPONSE_TIMEOUT:8s}
 
+nhn:
+  alimtalk:
+    enabled: ${NHN_ALIMTALK_ENABLED:false}
+    app-key: ${NHN_ALIMTALK_APP_KEY:}
+    secret-key: ${NHN_ALIMTALK_SECRET_KEY:}
+    secret-key-file: ${NHN_ALIMTALK_SECRET_KEY_FILE:}
+    sender-key: ${NHN_ALIMTALK_SENDER_KEY:}
+    template-code: ${NHN_ALIMTALK_TEMPLATE_CODE:}
+    template-approved: ${NHN_ALIMTALK_TEMPLATE_APPROVED:false}
+    connect-timeout: ${NHN_ALIMTALK_CONNECT_TIMEOUT:3s}
+    read-timeout: ${NHN_ALIMTALK_READ_TIMEOUT:10s}
 subscription:
   billing-key-encryption-key: ${SUBSCRIPTION_BILLING_KEY_ENCRYPTION_KEY:}
+  portone:
+    enabled: ${SUBSCRIPTION_PORTONE_ENABLED:false}
+    sandbox-approved: ${SUBSCRIPTION_PORTONE_SANDBOX_APPROVED:false}
+    environment: ${SUBSCRIPTION_PORTONE_ENVIRONMENT:DISABLED}
+    timeout-ms: ${SUBSCRIPTION_PORTONE_TIMEOUT_MS:60000}
+  renewal:
+    scheduler-enabled: ${SUBSCRIPTION_RENEWAL_SCHEDULER_ENABLED:false}
+    max-retries: ${SUBSCRIPTION_RENEWAL_MAX_RETRIES:0}
+    retry-delay: ${SUBSCRIPTION_RENEWAL_RETRY_DELAY:PT24H}
+    delay-ms: ${SUBSCRIPTION_RENEWAL_DELAY_MS:60000}
+    batch-size: ${SUBSCRIPTION_RENEWAL_BATCH_SIZE:25}
 
 server:
   servlet:
