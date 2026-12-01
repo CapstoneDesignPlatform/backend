@@ -14,6 +14,10 @@ public final class SubscriptionDtos {
 
     public record RegistrationRequest(@NotNull @Positive @JsonProperty("plan_id") Long planId) { }
 
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record AutoRenewRequest(@NotNull Boolean enabled, Boolean consented,
+                                   @Size(max = 50) String consentVersion) { }
+
     public record CreateRequest(@NotNull @Positive @JsonProperty("plan_id") Long planId,
                                 @NotBlank @Size(max = 36) @JsonProperty("registration_id") String registrationId,
                                 @NotBlank @Size(max = 4096) @JsonProperty("registration_token") String registrationToken) {

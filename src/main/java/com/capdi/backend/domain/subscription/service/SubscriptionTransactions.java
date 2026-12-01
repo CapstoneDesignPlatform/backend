@@ -15,8 +15,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -112,6 +117,10 @@ public class SubscriptionTransactions {
     }
 
     public void complete(String orderId, SubscriptionPgClient.Charge charge) {
+        complete(orderId, charge, 0, Duration.ZERO);
+    }
+
+    public void complete(String orderId, SubscriptionPgClient.Charge charge, int maxRetries, Duration retryDelay) {
         Payment p = lockedPayment(orderId);
         if (terminal(p)) return;
         Subscription s = repository.subscription(p.subscriptionId());
@@ -128,7 +137,8 @@ public class SubscriptionTransactions {
             return;
         }
         if (charge.outcome() == Outcome.FAILED) {
-            repository.fail(p, "PAYMENT_DECLINED", now());
+            if (p.cycleNumber() > 1) repository.failRenewal(p, "PAYMENT_DECLINED", maxRetries, retryDelay, now());
+            else repository.fail(p, "PAYMENT_DECLINED", now());
             return;
         }
         if (s.encryptedBillingKey() == null || charge.paymentId() == null || charge.paymentId().isBlank()
@@ -144,6 +154,73 @@ public class SubscriptionTransactions {
             return;
         }
         repository.activate(p, charge.paymentId(), approvedAt, now());
+    }
+
+    public CurrentResponse setAutoRenew(long userId, boolean enabled, boolean consented, String consentVersion) {
+        var expert = expert(userId, true);
+        var current = repository.current(expert.profileId(), true);
+        if (current.isEmpty()) {
+            if (!enabled) return current(userId);
+            throw conflict("SUBSCRIPTION_NOT_ACTIVE", "자동 갱신할 활성 구독이 없습니다.");
+        }
+        var sub = current.get();
+        if (!enabled) {
+            if (sub.autoRenew()) repository.setAutoRenew(sub.id(), false, null, null, null, now());
+            return current(userId);
+        }
+        if (sub.status() != Status.ACTIVE || sub.encryptedBillingKey() == null || sub.periodEnd() == null)
+            throw conflict("SUBSCRIPTION_NOT_ACTIVE", "자동 갱신을 설정할 수 있는 활성 구독이 아닙니다.");
+        if (!consented || consentVersion == null || !consentVersion.matches("[A-Za-z0-9._:-]{1,50}"))
+            throw new CustomException(ErrorCode.INVALID_INPUT);
+        if (!sub.autoRenew()) repository.setAutoRenew(sub.id(), true, sub.periodEnd(), consentVersion, now(), now());
+        return current(userId);
+    }
+
+    /** Claims a due renewal in a short DB transaction before any provider call. Existing uncertain cycles are lookup-only. */
+    public RenewalClaim claimDueRenewal(long subscriptionId) {
+        LocalDateTime now = now();
+        var found = repository.subscription(subscriptionId, true);
+        if (found.isEmpty()) return null;
+        var sub = found.get();
+        if (sub.status() != Status.ACTIVE) return null;
+
+        var latest = repository.latestPayment(subscriptionId);
+        if (latest.isPresent()) {
+            Payment p = latest.get();
+            if (p.status() == PaymentStatus.PROCESSING || p.status() == PaymentStatus.UNKNOWN)
+                return new RenewalClaim(p, sub, true);
+        }
+        if (!sub.autoRenew() || sub.nextBillingAt() == null || sub.nextBillingAt().isAfter(now())
+                || sub.renewalConsentAt() == null || sub.renewalConsentVersion() == null
+                || sub.encryptedBillingKey() == null) return null;
+        if (latest.isPresent()) {
+            Payment p = latest.get();
+            if (p.status() == PaymentStatus.FAILED) {
+                if (p.renewalRetryAt() != null) {
+                    if (p.renewalRetryAt().isAfter(now())) return null;
+                    if (!repository.claimRenewalRetry(p.id(), now)) return null;
+                    return new RenewalClaim(repository.byOrder(p.orderId()).orElseThrow(), sub, false);
+                }
+                // Final failures disable auto-renew. A later explicit consent re-enables it and
+                // creates a new cycle identity instead of replaying the failed provider request.
+            }
+            else if (p.status() != PaymentStatus.PAID) return null;
+        }
+
+        var previous = repository.latestPaidPayment(subscriptionId).orElse(null);
+        if (previous == null) return null;
+        int cycle = Math.addExact(latest.map(Payment::cycleNumber).orElse(0), 1);
+        String orderId = "subr_" + subscriptionId + "_" + cycle;
+        String keyHash = sha256("subscription-renewal-key\n" + orderId);
+        String requestHash = sha256("subscription-renewal\n" + subscriptionId + "\n" + cycle + "\n"
+                + previous.planVersion() + "\n" + previous.amount().toPlainString() + "\n" + previous.currency());
+        Payment payment = repository.insertRenewal(previous, sub, cycle, orderId, keyHash, requestHash, now);
+        return new RenewalClaim(payment, sub, false);
+    }
+
+    public List<Long> dueRenewalIds(int limit) {
+        if (limit < 1 || limit > 100) throw new IllegalArgumentException("Renewal batch limit out of range");
+        return repository.dueRenewalIds(now(), limit);
     }
 
     public Payment payment(String orderId) {
@@ -202,5 +279,9 @@ public class SubscriptionTransactions {
 
     private boolean terminal(Payment p) { return p.status() == PaymentStatus.PAID || p.status() == PaymentStatus.FAILED; }
     private LocalDateTime now() { return LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC); }
+    private String sha256(String value) {
+        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8))); }
+        catch (NoSuchAlgorithmException impossible) { throw new IllegalStateException("SHA-256 unavailable"); }
+    }
     private SubscriptionException conflict(String code, String message) { return SubscriptionException.conflict(code, message); }
 }

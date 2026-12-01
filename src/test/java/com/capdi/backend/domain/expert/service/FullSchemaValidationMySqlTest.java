@@ -75,9 +75,9 @@ class FullSchemaValidationMySqlTest {
     @MockitoBean GoogleVisionOcrClient vision;
     @MockitoBean NtsHttpTransport nts;
 
-    @Test void fullApplicationContextValidatesEveryEntityAgainstFlywayV1ThroughV33() throws Exception {
+    @Test void fullApplicationContextValidatesEveryEntityAgainstFlywayV1ThroughV35() throws Exception {
         assertThat(context.getEnvironment().getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("validate");
-        assertThat(context.getBeansOfType(Repository.class)).hasSize(42);
+        assertThat(context.getBeansOfType(Repository.class)).hasSize(43);
         var scanner = new ClassPathScanningCandidateComponentProvider(false);
         scanner.addIncludeFilter(new AnnotationTypeFilter(Entity.class));
         var discovered = scanner.findCandidateComponents("com.capdi.backend").stream()
@@ -86,7 +86,7 @@ class FullSchemaValidationMySqlTest {
                 .map(type -> type.getJavaType().getName()).toList();
         assertThat(discovered).isNotEmpty();assertThat(mapped).containsExactlyInAnyOrderElementsOf(discovered);
         assertThat(Arrays.stream(flyway.info().applied()).map(info -> info.getVersion().getVersion()).toList())
-                .containsExactlyElementsOf(IntStream.rangeClosed(1, 33).mapToObj(String::valueOf).toList());
+                .containsExactlyElementsOf(IntStream.rangeClosed(1, 35).mapToObj(String::valueOf).toList());
         flyway.validate();
         try (var connection = dataSource.getConnection()) {
             assertThat(connection.getCatalog()).isEqualTo("capdi52_full_schema_test");
