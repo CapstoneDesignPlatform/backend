@@ -19,6 +19,11 @@ public class FinancialWorkflowResponse {
  @JsonProperty("reason_code") private String reasonCode;
  @JsonProperty("admin_user_id") private Long adminUserId;
  @JsonProperty("balance_version") private Long balanceVersion;
+ @JsonProperty("settlement_draft_id") private Long settlementDraftId;
+ @JsonProperty("settlement_draft_state") private String settlementDraftState;
+ @JsonProperty("fee_policy_version") private String feePolicyVersion;
+ @JsonProperty("platform_amount_snapshot") private BigDecimal platformAmountSnapshot;
+ @JsonProperty("expert_amount_snapshot") private BigDecimal expertAmountSnapshot;
  @JsonProperty("payment_id") private Long paymentId;
  @JsonProperty("provider_id") private String providerId;
  @JsonProperty("failure_code") private String failureCode;
@@ -46,6 +51,14 @@ public class FinancialWorkflowResponse {
   return builder().id(b.getId()).type("SETTLEMENT_BALANCE").paymentId(b.getPaymentId()).version(b.getVersion())
    .gross(b.getGross()).refunded(b.getRefunded()).net(b.net()).platform(b.platform()).expert(b.expert())
    .reserved(b.getReserved()).paid(b.getPaid()).available(b.available()).recoverable(b.getRecoverable()).held(b.isHeld()).build();
+ }
+ public static FinancialWorkflowResponse balance(SettlementBalance b,PaymentSettlementDraft draft) {
+  return builder().id(b.getId()).type("SETTLEMENT_BALANCE").paymentId(b.getPaymentId()).version(b.getVersion())
+   .gross(b.getGross()).refunded(b.getRefunded()).net(b.net()).platform(b.platform()).expert(b.expert())
+   .reserved(b.getReserved()).paid(b.getPaid()).available(b.available()).recoverable(b.getRecoverable()).held(b.isHeld())
+   .settlementDraftId(draft==null?null:draft.getId()).settlementDraftState(draft==null?null:draft.getState().name())
+   .feePolicyVersion(draft==null?b.getPolicyVersion():draft.getPolicyVersion())
+   .platformAmountSnapshot(draft==null?null:draft.getPlatformAmount()).expertAmountSnapshot(draft==null?null:draft.getExpertAmount()).build();
  }
  public static FinancialWorkflowResponse approval(FinancialApproval a) { return approval(a,true); }
  public static FinancialWorkflowResponse approval(FinancialApproval a,boolean payoutProviderAvailable) {

@@ -1,6 +1,7 @@
 package com.capdi.backend.domain.payment.service;
 import com.capdi.backend.domain.payment.entity.*;
 import com.capdi.backend.domain.payment.dto.InternalTaxRequests;
+import com.capdi.backend.domain.payment.dto.AdminTaxDocumentListItem;
 import com.capdi.backend.domain.payment.repository.*;
 import com.capdi.backend.domain.payment.config.FinancialPolicy;
 import com.capdi.backend.domain.payment.gateway.FinancialGateway;
@@ -8,10 +9,18 @@ import com.capdi.backend.domain.payment.util.PaymentProcessingKeys;
 import com.capdi.backend.domain.expert.entity.ExpertProfile;
 import com.capdi.backend.global.exception.*;
 import jakarta.persistence.EntityManager;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.*;
 @Service @RequiredArgsConstructor @Transactional(readOnly=true)
 public class InternalTaxService {
@@ -21,13 +30,18 @@ public class InternalTaxService {
  private final InternalTaxExecutionPersistenceService execution;
  private final InternalTaxExecutionRepository executions;private final ExpertSettlementProfileRepository profiles;private final SettlementBalanceRepository balances;
  private final FinancialAuditEventRepository events;
+ private final FinancialTaxInvoiceRepository invoices;
  private final SettlementCompletionGuard completionGuard;
  private final BillingPartySnapshotRepository parties;private final FinancialPolicy policy;private final EntityManager em;
+ private final FinancialVault vault;private final ObjectMapper mapper;
  public record ItemView(int line_number,String item_code,BigDecimal supply,BigDecimal vat){}
  public record View(Long id,Long payment_id,Long original_document_id,PaymentTaxInvoiceDraft.Kind kind,
   InternalTaxDocument.State state,BigDecimal supply,BigDecimal vat,BigDecimal total,long version,
   boolean legally_issued,boolean issuance_executable,FinancialGateway.NtsState nts_state,List<ItemView> items,boolean snapshot_current,Long revision_of_id,boolean superseded,
-  Long financial_operation_id,String canonical_operation_state){}
+  Long financial_operation_id,String canonical_operation_state,LocalDate write_date,
+  AdminTaxDocumentListItem.Party supplier,AdminTaxDocumentListItem.Party recipient,
+  FinancialTaxInvoice.Taxation taxation,FinancialTaxInvoice.Modification modification,
+  Long financial_invoice_id,String external_document_id,String failure_code){}
  @Transactional public View create(Long admin,Long payment,String rawKey,InternalTaxRequests.Draft body){return createDraft(admin,payment,rawKey,body,null);}
  private View createDraft(Long admin,Long payment,String rawKey,InternalTaxRequests.Draft body,Long revisionOf){
   role(admin);var p=payments.lockById(payment).orElseThrow(this::missing);em.refresh(p);if(p.getStatus()!=PaymentStatus.PAID)throw conflict();completionGuard.requireCompleted(p.getAnnouncementId());
@@ -92,14 +106,60 @@ public class InternalTaxService {
  public List<FinancialAuditEvent> history(Long admin,Long id){readRole(admin);documents.findById(id).orElseThrow(this::missing);return events.findByDocumentIdOrderByIdAsc(id);}
  public View read(Long admin,Long id){readRole(admin);return view(documents.findById(id).orElseThrow(this::missing));}
  public List<View> list(Long admin,Long payment){readRole(admin);return documents.findByPaymentIdOrderByIdDesc(payment).stream().map(this::view).toList();}
+ public Page<AdminTaxDocumentListItem> search(Long admin,PaymentTaxInvoiceDraft.Kind kind,InternalTaxDocument.State state,
+        Long paymentId,String businessQuery,LocalDate writeDateFrom,LocalDate writeDateTo,int page,int size){
+  readRole(admin);
+  if(page<0 || size<1 || size>100 || writeDateFrom!=null && writeDateTo!=null && writeDateFrom.isAfter(writeDateTo))throw invalid();
+  Specification<InternalTaxDocument> spec=(root,query,cb)->{
+   var predicates=new ArrayList<jakarta.persistence.criteria.Predicate>();
+   if(kind!=null)predicates.add(cb.equal(root.get("kind"),kind));
+   if(state!=null)predicates.add(cb.equal(root.get("state"),state));
+   if(paymentId!=null)predicates.add(cb.equal(root.get("paymentId"),paymentId));
+   if(writeDateFrom!=null)predicates.add(cb.greaterThanOrEqualTo(root.get("writeDate"),writeDateFrom));
+   if(writeDateTo!=null)predicates.add(cb.lessThanOrEqualTo(root.get("writeDate"),writeDateTo));
+   return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
+  };
+  Sort newest=Sort.by(Sort.Order.desc("createdAt"),Sort.Order.desc("id"));
+  PageRequest pageable=PageRequest.of(page,size,newest);
+  if(businessQuery==null || businessQuery.isBlank())return documents.findAll(spec,pageable).map(this::adminItem);
+  // Party snapshots are encrypted, so text search is performed only after decrypting the authorized result set.
+  String query=businessQuery.trim().toLowerCase(Locale.ROOT);
+  String digits=query.replaceAll("[^0-9]","");
+  List<AdminTaxDocumentListItem> matches=documents.findAll(spec,newest).stream().map(this::adminItem)
+   .filter(item->matchesParty(item.supplier(),query,digits)||matchesParty(item.recipient(),query,digits)).toList();
+  int from=(int)Math.min((long)page*size,matches.size());int to=Math.min(from+size,matches.size());
+  return new PageImpl<>(matches.subList(from,to),pageable,matches.size());
+ }
+ private boolean matchesParty(AdminTaxDocumentListItem.Party party,String query,String digits){
+  return party.name()!=null && party.name().toLowerCase(Locale.ROOT).contains(query)
+   || !digits.isEmpty() && party.businessRegistrationNumber()!=null && party.businessRegistrationNumber().contains(digits);
+ }
+ private AdminTaxDocumentListItem adminItem(InternalTaxDocument d){
+  var v=view(d);return new AdminTaxDocumentListItem(v.id(),v.payment_id(),v.kind(),v.state(),v.supplier(),v.recipient(),
+   v.supply(),v.vat(),v.total(),v.write_date(),v.legally_issued(),v.nts_state(),v.canonical_operation_state(),v.issuance_executable());
+ }
  private View view(InternalTaxDocument d){
   var result=executions.findByDocumentId(d.getId());var run=result.map(execution::compatibilityView);
   boolean issued=run.map(InternalTaxExecutionPersistenceService.View::legally_issued).orElse(false);
   boolean executable=d.getState()==InternalTaxDocument.State.APPROVED && result.map(e->!e.isDispatched()).orElse(true) && execution.policyAllows(d,false);
   var nts=run.map(v->FinancialGateway.NtsState.valueOf(v.nts_state().name())).orElse(FinancialGateway.NtsState.NOT_SENT);
+  var invoice=d.getFinancialInvoiceId()==null?Optional.<FinancialTaxInvoice>empty():invoices.findById(d.getFinancialInvoiceId());
   return new View(d.getId(),d.getPaymentId(),d.getOriginalDocumentId(),d.getKind(),d.getState(),d.getSupply(),d.getVat(),d.getTotal(),d.getVersion(),issued,executable,nts,
    items.findByDocumentIdOrderByLineNumber(d.getId()).stream().map(i->new ItemView(i.getLineNumber(),i.getItemCode(),i.getSupply(),i.getVat())).toList(),execution.current(d,false),d.getRevisionOfId(),d.isSuperseded(),
-   run.map(InternalTaxExecutionPersistenceService.View::financial_operation_id).orElse(null),run.map(InternalTaxExecutionPersistenceService.View::canonical_state).orElse("NOT_PREPARED"));
+   run.map(InternalTaxExecutionPersistenceService.View::financial_operation_id).orElse(null),run.map(InternalTaxExecutionPersistenceService.View::canonical_state).orElse("NOT_PREPARED"),
+   d.getWriteDate(),partyView(d.getSupplierSnapshotId()),partyView(d.getRecipientSnapshotId()),d.getTaxation(),d.getModification(),
+   d.getFinancialInvoiceId(),invoice.map(FinancialTaxInvoice::getExternalId).orElse(null),run.map(InternalTaxExecutionPersistenceService.View::failure_code).orElse(null));
+ }
+ private AdminTaxDocumentListItem.Party partyView(Long id){
+  var party=parties.findById(id).orElseThrow(this::missing);
+  try{
+   String context="party:"+party.getRole()+":"+party.getSubjectUserId()+":"+party.getCreatedBy();
+   JsonNode details=mapper.readTree(vault.open(context,party.getEncryptedDetails()));
+   String representative=details.path("representativeName").asText(null);
+   if(representative==null)representative=details.path("representative_name").asText(null);
+   return new AdminTaxDocumentListItem.Party(party.getRole().name(),details.path("brn").asText(null),
+    details.path("name").asText(null),representative,details.path("email").asText(null));
+  }catch(Exception ex){throw new CustomException(ErrorCode.PAYMENT_FINANCIAL_POLICY_UNCONFIRMED);}
  }
  private void readRole(Long user){if(user==null || !"ADMIN".equals(sources.userType(user,false).orElse("")))throw new CustomException(ErrorCode.FORBIDDEN);}
  private void role(Long user){if(user==null || !"ADMIN".equals(sources.userType(user,true).orElse("")))throw new CustomException(ErrorCode.FORBIDDEN);}
