@@ -34,11 +34,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 /** Actual SecurityConfig/JWT filter/DTOs/controller; mocked auth service, no HTTP server or DB. */
 class AuthPublicEndpointContractTest {
     @Configuration @EnableWebMvc @EnableWebSecurity
-    @Import({SecurityConfig.class,AuthController.class,JwtAuthenticationEntryPoint.class,
+    @Import({SecurityConfig.class,AuthController.class,com.capdi.backend.domain.auth.controller.PhoneVerificationController.class,JwtAuthenticationEntryPoint.class,
             JwtAccessDeniedHandler.class,GlobalExceptionHandler.class,Markers.class})
     static class Config {
         @Bean ObjectMapper mapper(){return new ObjectMapper();}
         @Bean AuthService authService(){return mock(AuthService.class);}
+        @Bean com.capdi.backend.domain.auth.service.PhoneVerificationService phoneService(){return mock(com.capdi.backend.domain.auth.service.PhoneVerificationService.class);}
         @Bean JwtUtil jwtUtil(){return new JwtUtil(UUID.randomUUID()+"-isolated-test-only",60000);}
     }
     @RestController static class Markers {
@@ -132,6 +133,16 @@ class AuthPublicEndpointContractTest {
         var response=mvc.perform(path(get("/api/files/test-protected"),"/files/test-protected")).andReturn().getResponse();
         assertThat(response.getStatus()).isEqualTo(401);assertThat(response.getHeader("WWW-Authenticate")).isNull();
         assertThat(mapper.readTree(response.getContentAsString()).path("success").asBoolean()).isFalse();
+    }
+    @Test void phoneSendIsPublic() throws Exception {
+        var phoneService=context.getBean(com.capdi.backend.domain.auth.service.PhoneVerificationService.class);
+        assertThat(send("/auth/phone/send",Map.of("phone","01012345678","purpose","CREATE")).getResponse().getStatus()).isEqualTo(200);
+        verify(phoneService).send(eq("01012345678"),any(),anyString());
+    }
+    @Test void phoneTokenInAuthorizationHeaderIsNotAuthenticated() throws Exception {
+        var response=mvc.perform(path(get("/api/files/test-protected"),"/files/test-protected")
+                .header("Authorization","Bearer "+jwt.generatePhoneToken("01012345678"))).andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(401);
     }
     @Test void expertJwtGrantsProtectedEndpoint() throws Exception {
         var response=mvc.perform(path(get("/api/files/test-protected"),"/files/test-protected")
