@@ -397,9 +397,10 @@ class PaymentProcessingMySqlIntegrationTest {
         assertThat(send(f.client(),UserTypeEnum.CLIENT,HttpMethod.POST,path,Map.of("method","CARD"),null).status()).isEqualTo(400);
         assertThat(countAttempts(f.payment())).isZero();
     }
-    @Test void noPublicWebhookOrTestSuccessEndpointIsRegistered() {
+    @Test void webhookAndAdminEndpointsAreRegisteredWithoutTestSuccessEndpoint() {
         var paths=handlerMapping.getHandlerMethods().keySet().stream().flatMap(m->m.getPatternValues().stream()).toList();
-        assertThat(paths).noneMatch(p->p.contains("webhook") || p.contains("force-paid") || p.contains("test-success"));
+        assertThat(paths).noneMatch(p->p.equals("/webhooks/portone") || p.contains("force-paid") || p.contains("test-success"));
+        assertThat(paths).contains("/admin/payment-webhook-events", "/admin/payment-webhook-events/{eventId}/reprocess");
     }
     @Test void interruptedExecutionHasDurableRecoveryAndNeverRecharges() throws Exception {
         Fixture f=order(PaymentMethod.CARD);
@@ -409,16 +410,16 @@ class PaymentProcessingMySqlIntegrationTest {
         assertThat(payments.findById(f.payment()).orElseThrow().getStatus()).isEqualTo(PaymentStatus.UNKNOWN);
         assertThat(fake.prepares).hasValue(0);assertThat(fake.confirms).hasValue(0);assertThat(fake.fetches.get()).isGreaterThanOrEqualTo(1);
     }
-    @Test void allEntitiesValidateAgainstV33AndCoreIsStillProviderNeutral() {
+    @Test void allEntitiesValidateAgainstV35AndCoreIsStillProviderNeutral() {
         assertThat(Arrays.stream(flyway.info().applied()).map(i->i.getVersion().getVersion()).toList())
-                .containsExactlyElementsOf(IntStream.rangeClosed(1,33).mapToObj(String::valueOf).toList());
+                .containsExactlyElementsOf(IntStream.rangeClosed(1,35).mapToObj(String::valueOf).toList());
         flyway.validate();
         assertThat(jdbc.queryForObject("SELECT IS_NULLABLE FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='payment_attempts' AND column_name='merchant_id'",String.class)).isEqualTo("YES");
         assertThat(jdbc.queryForObject("SELECT IS_NULLABLE FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='payment_webhook_events' AND column_name='merchant_id'",String.class)).isEqualTo("YES");
         assertThat(jdbc.queryForObject("SELECT IS_NULLABLE FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='financial_operations' AND column_name='provider_merchant_id'",String.class)).isEqualTo("YES");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND column_name='provider_account_id' AND table_name IN ('payment_attempts','payment_webhook_events','financial_operations')",Integer.class)).isEqualTo(3);
         assertThat(em.getEntityManagerFactory().getMetamodel().getEntities()).extracting(t->t.getJavaType().getName())
-                .contains(PaymentWebhookEvent.class.getName(),PaymentReconciliationJob.class.getName());
+                .contains(PaymentWebhookEvent.class.getName(),PaymentWebhookAdminAction.class.getName(),PaymentReconciliationJob.class.getName());
     }
 
     @Test void concurrentDifferentKeysCannotStartTwoProviderCalls() throws Exception {

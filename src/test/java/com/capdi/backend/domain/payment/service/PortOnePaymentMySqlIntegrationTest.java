@@ -158,6 +158,11 @@ class PortOnePaymentMySqlIntegrationTest {
         var r=http.exchange("http://127.0.0.1:"+port+"/api"+route,method,new HttpEntity<>(body,headers),String.class);
         return new Reply(r.getStatusCode().value(),mapper.readTree(r.getBody()).path("data"));
     }
+    long syntheticAdmin() {
+        return new TransactionTemplate(manager).execute(tx -> users.saveAndFlush(User.builder()
+                .userType(UserTypeEnum.ADMIN).name("Synthetic Admin")
+                .email(UUID.randomUUID()+"@example.test").phone("01000000000").build()).getId());
+    }
     Reply prepare(Fixture f,String key,PaymentMethod method) throws Exception {
         return send(f.client(),UserTypeEnum.CLIENT,HttpMethod.POST,"/payments/"+f.payment()+"/attempts",Map.of("method",method.name()),key);
     }
@@ -393,6 +398,66 @@ class PortOnePaymentMySqlIntegrationTest {
         var receipt=receive(a,"mismatch-event","PAID");webhooks.process(receipt.id());
         assertThat(jdbc.queryForObject("SELECT dead_letter FROM payment_webhook_events WHERE id=?",Boolean.class,receipt.id())).isTrue();
         assertThat(jdbc.queryForObject("SELECT last_failure FROM payment_webhook_events WHERE id=?",String.class,receipt.id())).isEqualTo("RESPONSE_MISMATCH");
+        assertThat(payments.findById(f.payment()).orElseThrow().getStatus()).isNotEqualTo(PaymentStatus.PAID);
+    }
+    @Test void adminCanSafelyReprocessTransientDeadLetterLookupOnlyAndSeeAudit() throws Exception {
+        var f=order(PaymentMethod.CARD);long a=ready(f);var reference=ref(a);
+        var receipt=receive(a,"admin-replay","PAID");String paymentId="capdi_"+reference.attemptKey();
+        stub.timeouts.add(paymentId);
+        for(int i=1;i<=webhookRetryPolicy.maxAttempts();i++) {
+            webhooks.process(receipt.id());
+            if(i<webhookRetryPolicy.maxAttempts())((MutableClock)clock).advance(webhookRetryPolicy.delayAfterAttempt(i).toSeconds());
+        }
+        var dead=events.findById(receipt.id()).orElseThrow();assertThat(dead.isDeadLetter()).isTrue();
+        publish(a,"PAID",PaymentMethod.CARD);stub.timeouts.remove(paymentId);
+        long admin=syntheticAdmin();
+        var body=Map.of("expected_version",dead.getVersion(),"reason_code","TEMPORARY_PROVIDER_RECOVERED");
+        var barrier=new CyclicBarrier(2);var pool=Executors.newFixedThreadPool(2);
+        Reply result;
+        String winningKey;
+        try {
+            var one=pool.submit(()->{barrier.await(10,TimeUnit.SECONDS);return send(admin,UserTypeEnum.ADMIN,HttpMethod.POST,
+                    "/admin/payment-webhook-events/"+receipt.id()+"/reprocess",body,"manual-replay-key");});
+            var two=pool.submit(()->{barrier.await(10,TimeUnit.SECONDS);return send(admin,UserTypeEnum.ADMIN,HttpMethod.POST,
+                    "/admin/payment-webhook-events/"+receipt.id()+"/reprocess",body,"manual-replay-race");});
+            var first=one.get(20,TimeUnit.SECONDS);var second=two.get(20,TimeUnit.SECONDS);
+            assertThat(List.of(first.status(),second.status())).containsExactlyInAnyOrder(200,409);
+            result=first.status()==200?first:second;
+            winningKey=first.status()==200?"manual-replay-key":"manual-replay-race";
+        } finally {pool.shutdownNow();}
+        assertThat(result.status()).isEqualTo(200);
+        assertThat(result.data().path("result_code").asText()).isEqualTo("PROCESSED");
+        assertThat(events.findById(receipt.id()).orElseThrow().isDeadLetter()).isFalse();
+        assertThat(events.findById(receipt.id()).orElseThrow().getAttemptCount()).isEqualTo(webhookRetryPolicy.maxAttempts()+1);
+        assertThat(events.findById(receipt.id()).orElseThrow().getManualReplayAllowance()).isEqualTo(1);
+        assertThat(payments.findById(f.payment()).orElseThrow().getStatus()).isEqualTo(PaymentStatus.PAID);
+        var detail=send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/payment-webhook-events/"+receipt.id(),null,null);
+        assertThat(detail.status()).isEqualTo(200);assertThat(detail.data().path("event_id").asLong()).isEqualTo(receipt.id());
+        assertThat(detail.data().toString()).doesNotContain("payload_hash","event_key_hash","webhook-signature","SYNTHETIC_API_SECRET");
+        int lookups=stub.calls.get();
+        var duplicate=send(admin,UserTypeEnum.ADMIN,HttpMethod.POST,"/admin/payment-webhook-events/"+receipt.id()+"/reprocess",body,winningKey);
+        assertThat(duplicate.status()).isEqualTo(200);assertThat(duplicate.data().path("action_id")).isEqualTo(result.data().path("action_id"));
+        assertThat(stub.calls).hasValue(lookups);
+        var history=send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/payment-webhook-events/"+receipt.id()+"/reprocess-attempts?page=0&size=20",null,null);
+        assertThat(history.status()).isEqualTo(200);assertThat(history.data().path("content")).hasSize(1);
+        var list=send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/payment-webhook-events?deadLetter=false&page=0&size=20",null,null);
+        assertThat(list.status()).isEqualTo(200);
+        var filtered=send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/payment-webhook-events?state=PROCESSED&deadLetter=false&page=0&size=20",null,null);
+        assertThat(filtered.status()).isEqualTo(200);
+        assertThat(send(f.client(),UserTypeEnum.CLIENT,HttpMethod.GET,"/admin/payment-webhook-events",null,null).status()).isEqualTo(403);
+    }
+
+    @Test void adminCannotManuallyReplayPermanentIdentityMismatchDeadLetter() throws Exception {
+        var f=order(PaymentMethod.CARD);long a=ready(f);publish(a,"PAID",PaymentMethod.CARD);
+        String paymentId="capdi_"+ref(a).attemptKey();
+        stub.payloads.computeIfPresent(paymentId,(key,value)->value.replace("\"total\":1000","\"total\":2000"));
+        var receipt=receive(a,"admin-replay-mismatch","PAID");webhooks.process(receipt.id());
+        var dead=events.findById(receipt.id()).orElseThrow();assertThat(dead.isDeadLetter()).isTrue();
+        long admin=syntheticAdmin();
+        var response=send(admin,UserTypeEnum.ADMIN,HttpMethod.POST,"/admin/payment-webhook-events/"+receipt.id()+"/reprocess",
+                Map.of("expected_version",dead.getVersion(),"reason_code","TEMPORARY_PROVIDER_RECOVERED"),"mismatch-replay");
+        assertThat(response.status()).isEqualTo(409);
+        assertThat(events.findById(receipt.id()).orElseThrow().isDeadLetter()).isTrue();
         assertThat(payments.findById(f.payment()).orElseThrow().getStatus()).isNotEqualTo(PaymentStatus.PAID);
     }
     @Test void mysqlLeaseSerializesWorkersAndRejectsExpiredWorkersStaleFinish() throws Exception {

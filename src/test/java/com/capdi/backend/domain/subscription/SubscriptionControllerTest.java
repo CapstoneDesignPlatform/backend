@@ -124,4 +124,23 @@ class SubscriptionControllerTest {
                 .andReturn().getResponse().getStatus()).isEqualTo(200);
         verify(service).payment(1, "sub_test");
     }
+
+    @Test void autoRenewChangeRequiresExpertAndCapturesExplicitConsent() throws Exception {
+        String path = "/expert/me/subscription/auto-renew";
+        when(service.setAutoRenew(eq(1L), any())).thenReturn(new CurrentResponse(MembershipGradeEnum.SPECIAL, 7L,
+                com.capdi.backend.domain.subscription.model.SubscriptionModels.Status.ACTIVE,
+                java.time.LocalDateTime.parse("2026-01-01T00:00:00"), java.time.LocalDateTime.parse("2026-02-01T00:00:00"),
+                java.time.LocalDateTime.parse("2026-02-01T00:00:00"), true));
+        var response = mvc.perform(route(put("/api" + path), path, UserTypeEnum.EXPERT)
+                        .contentType("application/json")
+                        .content("{\"enabled\":true,\"consented\":true,\"consent_version\":\"terms-v1\"}"))
+                .andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.getContentAsString()).contains("auto_renew", "next_billing_at");
+        assertThat(mvc.perform(route(put("/api" + path), path, UserTypeEnum.CLIENT)
+                        .contentType("application/json").content("{\"enabled\":false}"))
+                .andReturn().getResponse().getStatus()).isEqualTo(403);
+        verify(service).setAutoRenew(eq(1L), argThat(r -> Boolean.TRUE.equals(r.consented())
+                && "terms-v1".equals(r.consentVersion())));
+    }
 }

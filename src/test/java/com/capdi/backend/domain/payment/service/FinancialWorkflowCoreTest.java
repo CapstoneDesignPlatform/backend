@@ -59,6 +59,37 @@ class FinancialWorkflowCoreTest {
   assertThat(b.getRecoverable()).isEqualByComparingTo("90");assertThat(b.available()).isEqualByComparingTo("0");assertThat(b.isHeld()).isTrue();
   assertThatThrownBy(()->b.refund(new BigDecimal("901"))).isInstanceOf(IllegalStateException.class);
  }
+ @Test void anyConfirmedRefundHoldsFuturePayoutUntilRefundAllocationPolicyIsResolved(){
+  var b=SettlementBalance.from(payment("1000"));
+  b.refund(new BigDecimal("100"));
+  assertThat(b.getRefunded()).isEqualByComparingTo("100");
+  assertThat(b.platform()).isEqualByComparingTo("90");
+  assertThat(b.expert()).isEqualByComparingTo("810");
+  assertThat(b.isHeld()).isTrue();
+  assertThatThrownBy(()->b.reserve(new BigDecimal("810"))).isInstanceOf(IllegalStateException.class);
+ }
+ @Test void refundBalanceRejectsFractionalWonAmounts(){
+  var b=SettlementBalance.from(payment("1000"));
+  assertThatThrownBy(()->b.refund(new BigDecimal("0.50")))
+    .isInstanceOf(IllegalArgumentException.class).hasMessage("Whole KRW required");
+  assertThat(b.getRefunded()).isEqualByComparingTo("0.00");
+  assertThat(b.isHeld()).isFalse();
+ }
+ @Test void paymentPinsTheV1TenNinetyAllocationSnapshot(){
+  var p=payment("1000");
+  assertThat(p.getFeePolicyVersion()).isEqualTo(SettlementPolicyV1.VERSION);
+  assertThat(p.getPlatformFeeRate()).isEqualByComparingTo("0.1000");
+  assertThat(p.getExpertShareRate()).isEqualByComparingTo("0.9000");
+  var b=SettlementBalance.from(p);
+  assertThat(b.platform()).isEqualByComparingTo("100.00");
+  assertThat(b.expert()).isEqualByComparingTo("900.00");
+ }
+ @Test void settlementRejectsInconsistentImmutableAllocationRates(){
+  var p=payment("1000");
+  ReflectionTestUtils.setField(p,"expertShareRate",new BigDecimal("0.8500"));
+  assertThatThrownBy(()->SettlementBalance.from(p))
+    .isInstanceOf(IllegalArgumentException.class).hasMessage("Invalid allocation snapshot");
+ }
  @Test void paidAndReleaseRequireExistingReservation(){
   var b=SettlementBalance.from(payment("1000"));
   assertThatThrownBy(()->b.paid(BigDecimal.ONE)).isInstanceOf(IllegalStateException.class);

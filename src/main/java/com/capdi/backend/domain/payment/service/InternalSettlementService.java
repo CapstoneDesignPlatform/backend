@@ -102,7 +102,7 @@ public class InternalSettlementService {
   return new ReviewView(r.getId(),r.getPaymentId(),state,r.getAmount(),r.getBalanceVersion(),r.getProfileRevision(),r.getVersion(),current,execution,false,
     canonical==null?r.getReasonCode():canonical.getReasonCode(),canonical==null?r.getReviewerId():canonical.getAdminUserId());
  }
- private BalanceView balanceView(SettlementBalance b){return new BalanceView(b.getPaymentId(),b.getGross(),b.getRefunded(),b.platform(),b.expert(),b.getReserved(),b.getPaid(),b.getRecoverable(),b.available(),b.getVersion(),b.integralAllocation()?"ESTIMATED":"POLICY_HOLD",false);}
+ private BalanceView balanceView(SettlementBalance b){return new BalanceView(b.getPaymentId(),b.getGross(),b.getRefunded(),b.platform(),b.expert(),b.getReserved(),b.getPaid(),b.getRecoverable(),b.available(),b.getVersion(),b.isHeld()||!b.integralAllocation()?"POLICY_HOLD":"ESTIMATED",false);}
  private ProfileView profileView(ExpertSettlementProfile p){return new ProfileView(p.getId(),p.getRevision(),p.getBusinessType(),p.getBusinessInfoId(),current(p),false,false);}
  private boolean current(ExpertSettlementProfile p){
   var latest=profiles.findFirstByExpertProfileIdOrderByRevisionDesc(p.getExpertProfileId());
