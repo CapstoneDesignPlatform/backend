@@ -7,6 +7,12 @@ spring:
       max-file-size: 10MB
       max-request-size: 10MB
 
+  # 알림톡 안내 작업이 NHN 대기로 결제 폴러를 막지 않게 스레드 2개
+  task:
+    scheduling:
+      pool:
+        size: 2
+
 file:
   storage:
     upload-dir: ${FILE_STORAGE_UPLOAD_DIR:${user.dir}/uploads/files}
@@ -21,7 +27,7 @@ nts:
 nhn:
   alimtalk:
     enabled: ${NHN_ALIMTALK_ENABLED:false}
-    app-key: ${NHN_ALIMTALK_APP_KEY:}
+    app-key: ${NHN_ALIMTALK_APP_KEY:${NHN_ALIMTALK_APPKEY:}}
     secret-key: ${NHN_ALIMTALK_SECRET_KEY:}
     secret-key-file: ${NHN_ALIMTALK_SECRET_KEY_FILE:}
     sender-key: ${NHN_ALIMTALK_SENDER_KEY:}
@@ -29,6 +35,15 @@ nhn:
     template-approved: ${NHN_ALIMTALK_TEMPLATE_APPROVED:false}
     connect-timeout: ${NHN_ALIMTALK_CONNECT_TIMEOUT:3s}
     read-timeout: ${NHN_ALIMTALK_READ_TIMEOUT:10s}
+    daily-limit: ${NHN_ALIMTALK_DAILY_LIMIT:500}
+    templates:
+      guest-create-auth: GUEST_CREATE_AUTH
+      guest-lookup-auth: GUEST_LOOKUP_AUTH
+      ann-created: ANN_CREATED
+      bid-received: BID_RECEIVED
+      ann-open-reminder: ANN_OPEN_REMINDER
+      payment-completed: PAYMENT_COMPLETED
+
 subscription:
   billing-key-encryption-key: ${SUBSCRIPTION_BILLING_KEY_ENCRYPTION_KEY:}
   portone:

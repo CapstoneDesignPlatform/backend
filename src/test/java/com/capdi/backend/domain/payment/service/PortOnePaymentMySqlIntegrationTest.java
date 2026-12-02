@@ -126,6 +126,9 @@ class PortOnePaymentMySqlIntegrationTest {
             assertThat(c.getCatalog()).isEqualTo("capdi_issue57_portone_test");
             assertThat(c.getMetaData().getURL()).startsWith(MYSQL.getJdbcUrl());
         }
+        // The scheduled consumer reads the whole inbox, including receipts left by earlier tests.
+        jdbc.update("DELETE FROM payment_webhook_admin_actions");
+        jdbc.update("DELETE FROM payment_webhook_events");
     }
     @AfterEach void noOtherExternalApis(){verifyNoInteractions(vision,nts);}
     Fixture order(PaymentMethod method) throws Exception {

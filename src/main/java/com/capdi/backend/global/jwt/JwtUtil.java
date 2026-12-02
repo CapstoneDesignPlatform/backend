@@ -23,12 +23,16 @@ import java.util.Date;
 public class JwtUtil {
 
     static final long SIGNUP_TOKEN_TTL_MS = 600_000;
+    static final long PHONE_TOKEN_TTL_MS = 1_800_000;
+    private static final String PHONE_TYPE = "PHONE";
     private static final String TYPE_CLAIM = "typ";
     private static final String KAKAO_SIGNUP_TYPE = "KAKAO_SIGNUP";
 
     private final SecretKey secretKey;
     // 가입 대기 토큰 전용 키: access 토큰 검증(validateToken)을 절대 통과하지 못하게 분리
     private final SecretKey signupKey;
+    // 휴대폰 인증 토큰 전용 키
+    private final SecretKey phoneKey;
     private final long expirationMs;
 
     public JwtUtil(
@@ -37,13 +41,45 @@ public class JwtUtil {
     ) {
         this.secretKey = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.signupKey = deriveSignupKey(secret);
+        this.phoneKey = deriveKey(secret, ":phone");
         this.expirationMs = expirationMs;
     }
 
+    public String generatePhoneToken(String normalizedPhone) {
+        return Jwts.builder()
+                .subject(normalizedPhone)
+                .claim(TYPE_CLAIM, PHONE_TYPE)
+                .issuedAt(new Date())
+                .expiration(new Date(System.currentTimeMillis() + PHONE_TOKEN_TTL_MS))
+                .signWith(phoneKey)
+                .compact();
+    }
+
+    public String getVerifiedPhone(String token) {
+        try {
+            String phone = Jwts.parser().verifyWith(phoneKey).require(TYPE_CLAIM, PHONE_TYPE)
+                    .build().parseSignedClaims(token).getPayload().getSubject();
+            if (phone == null || phone.isBlank()) {
+                throw new CustomException(ErrorCode.PHONE_TOKEN_INVALID);
+            }
+            return phone;
+        } catch (JwtException | IllegalArgumentException e) {
+            throw new CustomException(ErrorCode.PHONE_TOKEN_INVALID);
+        }
+    }
+
+    public long phoneTokenExpiresInSeconds() {
+        return PHONE_TOKEN_TTL_MS / 1000;
+    }
+
     static SecretKey deriveSignupKey(String secret) {
+        return deriveKey(secret, ":kakao-signup");
+    }
+
+    static SecretKey deriveKey(String secret, String label) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest((secret + ":kakao-signup").getBytes(StandardCharsets.UTF_8));
+                    .digest((secret + label).getBytes(StandardCharsets.UTF_8));
             return Keys.hmacShaKeyFor(digest);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 not available", e);

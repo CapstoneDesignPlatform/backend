@@ -97,6 +97,9 @@ public class Announcement extends BaseTimeEntity {
     @Column(name = "selection_round", nullable = false)
     private long selectionRound;
 
+    @Column(name = "open_reminder_sent_at")
+    private java.time.LocalDateTime openReminderSentAt;
+
     public long nextSelectionRound() {
         return ++selectionRound;
     }
@@ -115,6 +118,10 @@ public class Announcement extends BaseTimeEntity {
 
     public boolean isGuest() {
         return this.user == null && this.clientInfo.getUser() == null;
+    }
+
+    public boolean isGuestOwnedBy(String verifiedPhone) {
+        return isGuest() && com.capdi.backend.global.util.PhoneNumbers.sameNumber(clientInfo.getContact(), verifiedPhone);
     }
 
     public String getDisplayTitle() {

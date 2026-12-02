@@ -26,7 +26,7 @@ class BidSelectionServiceTest {
         var profiles=mock(ExpertProfileRepository.class);
         var history=mock(BidSelectionHistoryRepository.class);
         when(history.lockUserType(1L)).thenReturn(Optional.of("CLIENT"));
-        var service=new BidService(bids,announcements,profiles,history);
+        var service=new BidService(bids,announcements,profiles,history,mock(org.springframework.context.ApplicationEventPublisher.class));
         var announcement=mock(Announcement.class);
         when(announcement.getAnnouncementCode()).thenReturn("SELECTION");
         when(announcement.getStatus()).thenReturn(AnnouncementStatusEnum.CLOSED);
@@ -34,7 +34,7 @@ class BidSelectionServiceTest {
         when(announcement.nextSelectionRound()).thenReturn(1L);
         when(announcement.getSelectionRound()).thenReturn(1L);
         when(announcement.isOwnedBy(1L)).thenReturn(true);
-        when(announcement.isGuest()).thenReturn(guest);
+        when(announcement.isGuestOwnedBy("01012345678")).thenReturn(guest);
         when(announcements.findByAnnouncementCodeWithLock("SELECTION")).thenReturn(Optional.of(announcement));
         var expert=mock(User.class);when(expert.getId()).thenReturn(2L);
         var bid=Bid.create(announcement,expert,new BigDecimal("1200"));
@@ -47,7 +47,7 @@ class BidSelectionServiceTest {
         when(profiles.incrementSelectedCountIfApproved(eq(4L),eq(VerificationStatusEnum.APPROVED),any())).thenReturn(1);
         var request=new ObjectMapper().readValue("{\"final_amount\":1000}",ExpertSelectRequest.class);
 
-        if(guest) service.selectGuestExpert("SELECTION",3L,request);
+        if(guest) service.selectGuestExpert("SELECTION",3L,request,"01012345678");
         else service.selectExpert(1L,"SELECTION",3L,request);
 
         assertThat(bid.getStatus()).isEqualTo(BidStatusEnum.SELECTED);
@@ -56,9 +56,23 @@ class BidSelectionServiceTest {
         verify(announcement,never()).updateProgressStep(any());
         verify(bids).rejectAllPendingExcept(announcement,3L,BidStatusEnum.REJECTED,BidStatusEnum.PENDING,1L);
         assertThatThrownBy(()->{
-            if(guest) service.selectGuestExpert("SELECTION",3L,request);
+            if(guest) service.selectGuestExpert("SELECTION",3L,request,"01012345678");
             else service.selectExpert(1L,"SELECTION",3L,request);
         }).isInstanceOfSatisfying(CustomException.class,e->assertThat(e.getErrorCode()).isEqualTo(ErrorCode.BID_ALREADY_PROCESSED));
         verify(profiles).incrementSelectedCountIfApproved(eq(4L),eq(VerificationStatusEnum.APPROVED),any());
+    }
+
+    @org.junit.jupiter.api.Test
+    void guestWithOtherPhoneIsForbidden() throws Exception {
+        var announcements=mock(AnnouncementRepository.class);
+        var service=new BidService(mock(BidRepository.class),announcements,mock(ExpertProfileRepository.class),
+                mock(BidSelectionHistoryRepository.class),mock(org.springframework.context.ApplicationEventPublisher.class));
+        var announcement=mock(Announcement.class);
+        when(announcement.isGuestOwnedBy("01099998888")).thenReturn(false);
+        when(announcements.findByAnnouncementCodeWithLock("SELECTION")).thenReturn(Optional.of(announcement));
+        var request=new ObjectMapper().readValue("{\"final_amount\":1000}",ExpertSelectRequest.class);
+
+        assertThatThrownBy(()->service.selectGuestExpert("SELECTION",3L,request,"01099998888"))
+                .isInstanceOfSatisfying(CustomException.class,e->assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ANNOUNCEMENT_FORBIDDEN));
     }
 }
