@@ -17,6 +17,7 @@ public class ClientInfoRequest {
 
     @NotBlank(message = "연락처는 필수입니다.")
     @Pattern(regexp = "^\\d{2,3}-\\d{3,4}-\\d{4}$", message = "연락처 형식이 올바르지 않습니다.")
+    @io.swagger.v3.oas.annotations.media.Schema(description = "비회원 요청에서는 무시되고 인증된 휴대폰 번호가 저장됩니다.")
     private String contact;
 
     @NotBlank(message = "이메일은 필수입니다.")

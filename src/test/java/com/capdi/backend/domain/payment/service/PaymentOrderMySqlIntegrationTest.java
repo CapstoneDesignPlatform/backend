@@ -123,6 +123,7 @@ class PaymentOrderMySqlIntegrationTest {
     Reply send(Long user,UserTypeEnum role,HttpMethod method,String route,Object body,String key) throws Exception {
         HttpHeaders headers=new HttpHeaders();headers.setContentType(MediaType.APPLICATION_JSON);
         if(user!=null)headers.setBearerAuth(jwt.generateToken(user,role));
+        if(user==null&&route.contains("/guest/"))headers.set("X-Phone-Token",jwt.generatePhoneToken("01000000000"));
         if(key!=null)headers.set("Idempotency-Key",key);
         var response=http.exchange("http://127.0.0.1:"+port+"/api"+route,method,
                 new HttpEntity<>(body,headers),String.class);
@@ -286,9 +287,9 @@ class PaymentOrderMySqlIntegrationTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
     @Test void fullFlywayAndHibernateSchemaValidate() {
-        assertThat(flyway.info().applied()).hasSize(33);
+        assertThat(flyway.info().applied()).hasSize(34);
         assertThat(Arrays.stream(flyway.info().applied()).map(i->i.getVersion().getVersion()).toList())
-                .containsExactlyElementsOf(IntStream.rangeClosed(1,33).mapToObj(String::valueOf).toList());
+                .containsExactlyElementsOf(IntStream.rangeClosed(1,34).mapToObj(String::valueOf).toList());
         flyway.validate();
         assertThat(entityManager.getEntityManagerFactory().getMetamodel().getEntities())
                 .extracting(t->t.getJavaType().getName()).contains(Payment.class.getName(),PaymentAttempt.class.getName(),PaymentIdempotencyKey.class.getName());

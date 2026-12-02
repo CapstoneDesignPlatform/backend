@@ -37,10 +37,10 @@ public class BidSelectionHistoryRepository {
         return jdbc.query("SELECT id,status FROM bids WHERE announcement_code=? ORDER BY id FOR UPDATE",
                 (rs,n)->new BidState(rs.getLong("id"),rs.getString("status")),code);
     }
-
-    public boolean isGuest(String code) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT a.user_id IS NULL AND c.user_id IS NULL " +
-                "FROM announcement a JOIN client_info c ON c.id=a.client_info_id WHERE a.announcement_code=?",Boolean.class,code));
+    public Optional<String> guestContact(String code) {
+        return jdbc.query("SELECT c.contact FROM announcement a JOIN client_info c ON c.id=a.client_info_id " +
+                "WHERE a.announcement_code=? AND a.user_id IS NULL AND c.user_id IS NULL",(rs,n)->rs.getString(1),code)
+                .stream().findFirst();
     }
 
     public int restoreSelectedBid(Long bidId) {

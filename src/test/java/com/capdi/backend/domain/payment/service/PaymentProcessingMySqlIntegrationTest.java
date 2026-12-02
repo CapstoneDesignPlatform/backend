@@ -133,6 +133,7 @@ class PaymentProcessingMySqlIntegrationTest {
     Reply send(Long user,UserTypeEnum role,HttpMethod method,String route,Object body,String key) throws Exception {
         var headers=new HttpHeaders();headers.setContentType(MediaType.APPLICATION_JSON);
         if(user!=null)headers.setBearerAuth(jwt.generateToken(user,role));if(key!=null)headers.set("Idempotency-Key",key);
+        if(user==null&&route.contains("/guest/"))headers.set("X-Phone-Token",jwt.generatePhoneToken("01000000000"));
         var r=http.exchange("http://127.0.0.1:"+port+"/api"+route,method,new HttpEntity<>(body,headers),String.class);
         return new Reply(r.getStatusCode().value(),mapper.readTree(r.getBody()).path("data"));
     }
@@ -409,9 +410,9 @@ class PaymentProcessingMySqlIntegrationTest {
         assertThat(payments.findById(f.payment()).orElseThrow().getStatus()).isEqualTo(PaymentStatus.UNKNOWN);
         assertThat(fake.prepares).hasValue(0);assertThat(fake.confirms).hasValue(0);assertThat(fake.fetches.get()).isGreaterThanOrEqualTo(1);
     }
-    @Test void allEntitiesValidateAgainstV33AndCoreIsStillProviderNeutral() {
+    @Test void allEntitiesValidateAgainstV34AndCoreIsStillProviderNeutral() {
         assertThat(Arrays.stream(flyway.info().applied()).map(i->i.getVersion().getVersion()).toList())
-                .containsExactlyElementsOf(IntStream.rangeClosed(1,33).mapToObj(String::valueOf).toList());
+                .containsExactlyElementsOf(IntStream.rangeClosed(1,34).mapToObj(String::valueOf).toList());
         flyway.validate();
         assertThat(jdbc.queryForObject("SELECT IS_NULLABLE FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='payment_attempts' AND column_name='merchant_id'",String.class)).isEqualTo("YES");
         assertThat(jdbc.queryForObject("SELECT IS_NULLABLE FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='payment_webhook_events' AND column_name='merchant_id'",String.class)).isEqualTo("YES");
