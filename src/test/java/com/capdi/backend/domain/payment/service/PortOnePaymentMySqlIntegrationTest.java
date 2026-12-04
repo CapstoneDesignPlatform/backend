@@ -217,6 +217,74 @@ class PortOnePaymentMySqlIntegrationTest {
                 "merchantId","merchant-test","storeId","store-test","version","V2","status",state,"currency","KRW",
                 "amount",Map.of("total",1000),"method",Map.of("type",portOneMethod),"channel",Map.of("type","TEST","key","channel-test"))));
     }
+    @Test void eightPaymentEndpointsCardSmoke() throws Exception {
+        var f=order(PaymentMethod.CARD);
+        System.out.println("PAYMENT_SMOKE 1 POST /announcements/{code}/payments -> 201");
+        var prepared=prepare(f,"eight-api-card",PaymentMethod.CARD);
+        assertThat(prepared.status()).isEqualTo(200);
+        assertThat(prepared.data().path("status").asText()).isEqualTo("PREPARED");
+        assertThat(prepared.data().path("payment_status").asText()).isEqualTo("PROCESSING");
+        long a=prepared.data().path("attempt_id").asLong();
+        String base="/payments/"+f.payment(), attemptPath=base+"/attempts/"+a;
+        System.out.println("PAYMENT_SMOKE 2 POST /payments/{id}/attempts -> 200 PREPARED");
+
+        var checkout=send(f.client(),UserTypeEnum.CLIENT,HttpMethod.GET,attemptPath+"/checkout",null,null);
+        assertThat(checkout.status()).isEqualTo(200);
+        assertThat(checkout.data().path("total_amount").decimalValue()).isEqualByComparingTo("1000");
+        assertThat(checkout.data().path("currency").asText()).isEqualTo("KRW");
+        assertThat(checkout.data().path("pay_method").asText()).isEqualTo("CARD");
+        assertThat(checkout.data().path("store_id").asText()).isEqualTo("store-test");
+        assertThat(checkout.data().path("channel_key").asText()).isEqualTo("channel-test");
+        assertThat(checkout.data().toString()).doesNotContain("SYNTHETIC_API_SECRET",WEBHOOK_SECRET);
+        String pid=checkout.data().path("payment_id").asText();
+        assertThat(pid).isEqualTo("capdi_"+ref(a).attemptKey());
+        assertThat(stub.calls).hasValue(0);
+        System.out.println("PAYMENT_SMOKE 3 GET /payments/{id}/attempts/{aid}/checkout -> 200 CARD KRW 1000");
+
+        publish(a,"PAID",PaymentMethod.CARD);
+        var confirmed=confirm(f,a,pid);
+        assertThat(confirmed.status()).isEqualTo(200);
+        assertThat(confirmed.data().path("status").asText()).isEqualTo("SUCCEEDED");
+        assertThat(confirmed.data().path("payment_status").asText()).isEqualTo("PAID");
+        assertThat(stub.calls).hasValue(1);
+        System.out.println("PAYMENT_SMOKE 4 POST /payments/{id}/attempts/{aid}/confirmations -> 200 PAID (stub PG)");
+
+        byte[] body=mapper.writeValueAsBytes(Map.of("type","Transaction.Paid","data",Map.of("storeId","store-test","paymentId",pid)));
+        String eventId="eight-api-"+UUID.randomUUID(), timestamp=Long.toString(clock.instant().getEpochSecond());
+        var mac=javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(new byte[32],"HmacSHA256"));
+        mac.update((eventId+"."+timestamp+".").getBytes(StandardCharsets.UTF_8));
+        var headers=new HttpHeaders();headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set("webhook-id",eventId);headers.set("webhook-timestamp",timestamp);
+        headers.set("webhook-signature","v1,"+Base64.getEncoder().encodeToString(mac.doFinal(body)));
+        var webhook=http.exchange("http://127.0.0.1:"+port+"/api/webhooks/portone",HttpMethod.POST,new HttpEntity<>(body,headers),String.class);
+        assertThat(webhook.getStatusCode().value()).isEqualTo(200);
+        assertThat(mapper.readTree(webhook.getBody()).path("success").asBoolean()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT state FROM payment_webhook_events WHERE attempt_id=?",String.class,a)).isEqualTo("RECEIVED");
+        assertThat(stub.calls).hasValue(1);
+        System.out.println("PAYMENT_SMOKE 5 POST /webhooks/portone -> 200 signature verified, RECEIVED persisted");
+
+        var reconciled=reconcile(f,a);
+        assertThat(reconciled.status()).isEqualTo(200);
+        assertThat(reconciled.data().path("payment_status").asText()).isEqualTo("PAID");
+        assertThat(stub.calls).hasValue(2);
+        System.out.println("PAYMENT_SMOKE 6 POST /payments/{id}/attempts/{aid}/reconciliations -> 200 PAID (stub PG)");
+
+        var attempt=send(f.client(),UserTypeEnum.CLIENT,HttpMethod.GET,attemptPath,null,null);
+        assertThat(attempt.status()).isEqualTo(200);
+        assertThat(attempt.data().path("attempt_id").asLong()).isEqualTo(a);
+        assertThat(attempt.data().path("status").asText()).isEqualTo("SUCCEEDED");
+        System.out.println("PAYMENT_SMOKE 7 GET /payments/{id}/attempts/{aid} -> 200 SUCCEEDED");
+        var payment=send(f.client(),UserTypeEnum.CLIENT,HttpMethod.GET,base,null,null);
+        assertThat(payment.status()).isEqualTo(200);
+        assertThat(payment.data().path("status").asText()).isEqualTo("PAID");
+        assertThat(payment.data().path("amount").decimalValue()).isEqualByComparingTo("1000");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM payment_attempts WHERE payment_id=?",Long.class,f.payment())).isEqualTo(1L);
+        assertThat(jdbc.queryForObject("SELECT progress_step FROM announcement WHERE id=(SELECT announcement_id FROM payments WHERE id=?)",String.class,f.payment()))
+                .isEqualTo(AnnouncementProgressStepEnum.STEP_4_DIAGNOSIS_STARTED.name());
+        System.out.println("PAYMENT_SMOKE 8 GET /payments/{id} -> 200 PAID; exactly one attempt");
+    }
+
     @ParameterizedTest @EnumSource(PaymentMethod.class)
     void browserParametersAndServerVerificationUseOriginalSnapshot(PaymentMethod method) throws Exception {
         var f=order(method);var prepared=prepare(f,"portone-attempt",method);
