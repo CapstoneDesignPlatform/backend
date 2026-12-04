@@ -2,6 +2,9 @@ package com.capdi.backend.domain.expert.repository;
 
 import com.capdi.backend.domain.expert.entity.ExpertProfile;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -13,6 +16,10 @@ import java.util.List;
 import java.util.Optional;
 
 public interface ExpertProfileRepository extends JpaRepository<ExpertProfile, Long> {
+
+    @Override
+    @EntityGraph(attributePaths = "user")
+    Page<ExpertProfile> findAll(Pageable pageable);
 
     Optional<ExpertProfile> findByUserId(Long userId);
     List<ExpertProfile> findByUserIdIn(Collection<Long> userIds);

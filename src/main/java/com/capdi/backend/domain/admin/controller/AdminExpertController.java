@@ -6,6 +6,7 @@ import com.capdi.backend.domain.admin.dto.AdminExpertDetailResponse;
 import com.capdi.backend.domain.admin.dto.AdminExpertSummaryResponse;
 import com.capdi.backend.domain.admin.dto.AdminExpertVerificationStatusRequest;
 import com.capdi.backend.domain.admin.service.AdminExpertService;
+import com.capdi.backend.domain.expert.service.ExpertFileService;
 import com.capdi.backend.global.response.ApiResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -17,9 +18,14 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
+import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.nio.charset.StandardCharsets;
 
 /**
  * 관리자용 전문가 관리 API 컨트롤러
@@ -30,6 +36,20 @@ import java.util.List;
 @Tag(name = "Admin Expert", description = "관리자 전문가 관리 API")
 public class AdminExpertController {
     private final AdminExpertService adminExpertService;
+    private final ExpertFileService expertFileService;
+
+    @GetMapping("/{userId}/files/{fileId}/download")
+    @Operation(summary = "전문가 제출 서류 원본 다운로드", description = "전문가 회원 ID와 자격증 또는 사업자등록 정보에서 조회한 fileId로 원본 파일을 다운로드한다.")
+    public ResponseEntity<Resource> downloadDocument(@PathVariable Long userId, @PathVariable Long fileId) {
+        var document = expertFileService.downloadSubmittedDocument(userId, fileId);
+        var disposition = ContentDisposition.attachment()
+                .filename(document.originalName(), StandardCharsets.UTF_8)
+                .build();
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .contentType(MediaType.parseMediaType(document.mimeType()))
+                .body(document.resource());
+    }
 
     /**
      * 전문가 목록 조회

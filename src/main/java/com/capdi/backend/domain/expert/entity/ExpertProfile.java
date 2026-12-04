@@ -67,6 +67,9 @@ public class ExpertProfile extends BaseTimeEntity {
     @Column(name = "reviewed_at")
     private LocalDateTime reviewedAt;
 
+    @Column(name = "applied_at")
+    private LocalDateTime appliedAt;
+
     public static ExpertProfile createDefault(User user, String businessName) {
         return ExpertProfile.builder()
                 .user(user)
@@ -91,6 +94,7 @@ public class ExpertProfile extends BaseTimeEntity {
     }
 
     public void applyVerification(String specialty) {
+        this.appliedAt = LocalDateTime.now();
         this.verificationStatus = VerificationStatusEnum.PENDING;
         this.isVerified = false;
         this.verifiedAt = null;

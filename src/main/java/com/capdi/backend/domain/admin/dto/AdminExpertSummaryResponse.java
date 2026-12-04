@@ -1,6 +1,12 @@
 package com.capdi.backend.domain.admin.dto;
 
 import com.capdi.backend.domain.expert.entity.ExpertProfile;
+import com.capdi.backend.domain.expert.entity.BusinessRegistrationInfo;
+import com.capdi.backend.domain.expert.entity.ExpertCertificate;
+import com.capdi.backend.domain.expert.entity.MembershipGradeEnum;
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
 import lombok.Builder;
 import lombok.Getter;
 
@@ -19,11 +25,33 @@ public class AdminExpertSummaryResponse {
     private String verificationStatus;
     private String createdAt;
 
-    public static AdminExpertSummaryResponse from(ExpertProfile expertProfile) {
+    private String businessName;
+    private BigDecimal averageRating;
+    private String representativeName;
+    private String phone;
+    private List<Certificate> certificates;
+    private String businessNumber;
+    private MembershipGradeEnum membershipGrade;
+    private LocalDateTime appliedAt;
+    private LocalDateTime applicationDeadlineAt;
+
+    public record Certificate(String name, Long fileId) {}
+
+    public static AdminExpertSummaryResponse from(ExpertProfile expertProfile, BusinessRegistrationInfo business,
+                                                  List<ExpertCertificate> certificates) {
         return AdminExpertSummaryResponse.builder()
                 .userId(expertProfile.getUser().getId())
                 .expertProfileId(expertProfile.getId())
                 .email(expertProfile.getUser().getEmail())
+                .phone(expertProfile.getUser().getPhone())
+                .businessName(expertProfile.getBusinessName())
+                .representativeName(business == null ? null : business.getRepresentativeName())
+                .businessNumber(business == null ? null : business.getBusinessNumber())
+                .certificates(certificates.stream()
+                        .map(c -> new Certificate(c.getCertificateName(), c.getFile().getId()))
+                        .toList())
+                .membershipGrade(expertProfile.getMembershipGrade())
+                .appliedAt(expertProfile.getAppliedAt())
                 .expertField(expertProfile.getSpecialty())
                 .verificationStatus(expertProfile.getVerificationStatus().name())
                 .createdAt(expertProfile.getCreatedAt() != null

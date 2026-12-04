@@ -9,5 +9,7 @@ public interface ExpertCertificateRepository extends JpaRepository<ExpertCertifi
 
     List<ExpertCertificate> findByExpertProfileId(Long expertProfileId);
 
+    List<ExpertCertificate> findByExpertProfileIdInOrderByIdAsc(List<Long> profileIds);
+
     boolean existsByFile_Id(Long fileId);
 }

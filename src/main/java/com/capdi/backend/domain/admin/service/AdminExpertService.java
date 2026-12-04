@@ -25,6 +25,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * 관리자용 전문가 관리 서비스
@@ -45,8 +48,17 @@ public class AdminExpertService {
      * expert_profiles 테이블 전체를 페이지네이션으로 조회한다.
      */
     public Page<AdminExpertSummaryResponse> getExperts(Pageable pageable) {
-        return expertProfileRepository.findAll(pageable)
-                .map(AdminExpertSummaryResponse::from);
+        Page<ExpertProfile> profiles = expertProfileRepository.findAll(pageable);
+        if (profiles.isEmpty()) {
+            return new org.springframework.data.domain.PageImpl<>(List.of(), pageable, profiles.getTotalElements());
+        }
+        List<Long> ids = profiles.getContent().stream().map(ExpertProfile::getId).toList();
+        Map<Long, BusinessRegistrationInfo> businesses = businessRegistrationInfoRepository.findLatestForProfiles(ids)
+                .stream().collect(Collectors.toMap(b -> b.getExpertProfile().getId(), Function.identity()));
+        Map<Long, List<ExpertCertificate>> certificates = expertCertificateRepository.findByExpertProfileIdInOrderByIdAsc(ids)
+                .stream().collect(Collectors.groupingBy(c -> c.getExpertProfile().getId()));
+        return profiles.map(profile -> AdminExpertSummaryResponse.from(profile, businesses.get(profile.getId()),
+                certificates.getOrDefault(profile.getId(), List.of())));
     }
 
     /**
