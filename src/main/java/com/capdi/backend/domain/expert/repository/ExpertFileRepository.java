@@ -20,6 +20,6 @@ public interface ExpertFileRepository extends JpaRepository<ExpertFile, Long> {
 
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @org.springframework.data.jpa.repository.Query("select f from ExpertFile f where f.id = :id")
-    java.util.Optional<ExpertFile> findForOcr(@org.springframework.data.repository.query.Param("id") Long id);
+    Optional<ExpertFile> findForOcr(@org.springframework.data.repository.query.Param("id") Long id);
 
 }

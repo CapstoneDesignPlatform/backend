@@ -1,6 +1,7 @@
 package com.capdi.backend.domain.admin.dto;
 
 import com.capdi.backend.domain.announcement.entity.Announcement;
+import com.capdi.backend.domain.announcement.entity.AnnouncementProgressStepEnum;
 import com.capdi.backend.domain.announcement.entity.AnnouncementStatusEnum;
 import lombok.Builder;
 import lombok.Getter;
@@ -20,6 +21,7 @@ public class AdminAnnouncementSummaryResponse {
     private String purpose;
     private String industry;
     private AnnouncementStatusEnum status;
+    private AnnouncementProgressStepEnum progressStep;
     private int bidCount;
     private LocalDateTime createdAt;
 
@@ -34,6 +36,7 @@ public class AdminAnnouncementSummaryResponse {
                 .purpose(announcement.getPurpose().name())
                 .industry(announcement.getIndustry().name())
                 .status(announcement.getStatus())
+                .progressStep(announcement.getProgressStep())
                 .bidCount(bidCount)
                 .createdAt(announcement.getCreatedAt())
                 .build();

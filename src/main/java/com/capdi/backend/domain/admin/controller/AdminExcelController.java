@@ -7,6 +7,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -106,6 +107,12 @@ public class AdminExcelController {
         return excelResponse("admin-clients.xlsx", file);
     }
 
+    @GetMapping("/clients/{userId}")
+    @Operation(summary = "의뢰인 상세 Excel 다운로드")
+    public ResponseEntity<byte[]> downloadClientDetail(@PathVariable Long userId) {
+        return excelResponse("admin-client-" + userId + ".xlsx", adminExcelService.createClientDetailExcel(userId));
+    }
+
     // 브라우저가 파일로 인식하도록 다운로드 헤더를 설정한다.
     private ResponseEntity<byte[]> excelResponse(String filename, byte[] file) {
         ContentDisposition contentDisposition = ContentDisposition.attachment()
@@ -114,7 +121,10 @@ public class AdminExcelController {
 
         return ResponseEntity.ok()
                 .contentType(EXCEL_MEDIA_TYPE)
+                .contentLength(file.length)
+                .cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.CONTENT_DISPOSITION, contentDisposition.toString())
+                .header(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, HttpHeaders.CONTENT_DISPOSITION)
                 .body(file);
     }
 }

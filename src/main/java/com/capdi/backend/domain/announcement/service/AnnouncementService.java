@@ -32,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -180,16 +181,17 @@ public class AnnouncementService {
     }
 
     @Transactional
-    public void closeAnnouncementAsAdmin(String announcementCode) {
+    public Optional<Announcement> closeAnnouncementAsAdmin(String announcementCode) {
         Announcement announcement = announcementRepository
                 .findByAnnouncementCodeWithLock(announcementCode)
                 .orElseThrow(() -> new CustomException(ErrorCode.ANNOUNCEMENT_NOT_FOUND));
 
         if (announcement.getStatus() == AnnouncementStatusEnum.CLOSED) {
-            return;
+            return Optional.empty();
         }
 
         closeLockedAnnouncement(announcement);
+        return Optional.of(announcement);
     }
 
     private void closeLockedAnnouncement(Announcement announcement) {
