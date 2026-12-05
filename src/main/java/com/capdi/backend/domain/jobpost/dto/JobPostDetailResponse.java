@@ -76,6 +76,21 @@ public class JobPostDetailResponse {
 
     private String status;
 
+    @JsonProperty("progress_step")
+    private Integer progressStep;
+
+    @JsonProperty("progress_step_label")
+    private String progressStepLabel;
+
+    @JsonProperty("service_completion_note")
+    private String serviceCompletionNote;
+
+    @JsonProperty("service_completed_at")
+    private java.time.LocalDateTime serviceCompletedAt;
+
+    @JsonProperty("service_received_at")
+    private java.time.LocalDateTime serviceReceivedAt;
+
     @JsonProperty("has_my_bid")
     private boolean hasMyBid;
 
@@ -114,6 +129,13 @@ public class JobPostDetailResponse {
                 .createdAt(jobPost.getCreatedAt())
                 .isNew(isNew(jobPost.getCreatedAt()))
                 .status(jobPost.getStatus() == null ? null : jobPost.getStatus().name())
+                .progressStep(announcement == null || announcement.getProgressStep() == null
+                        ? null : announcement.getProgressStep().getStepNumber())
+                .progressStepLabel(announcement == null || announcement.getProgressStep() == null
+                        ? null : announcement.getProgressStep().getLabel())
+                .serviceCompletionNote(announcement == null ? null : announcement.getServiceCompletionNote())
+                .serviceCompletedAt(announcement == null ? null : announcement.getServiceCompletedAt())
+                .serviceReceivedAt(announcement == null ? null : announcement.getServiceReceivedAt())
                 .hasMyBid(false)
                 .company(CompanyResponse.from(clientInfo))
                 .myBid(null)
@@ -147,6 +169,11 @@ public class JobPostDetailResponse {
                 .createdAt(announcement.getCreatedAt())
                 .isNew(isNew(announcement.getCreatedAt()))
                 .status(announcement.getStatus().name())
+                .progressStep(announcement.getProgressStep().getStepNumber())
+                .progressStepLabel(announcement.getProgressStep().getLabel())
+                .serviceCompletionNote(announcement.getServiceCompletionNote())
+                .serviceCompletedAt(announcement.getServiceCompletedAt())
+                .serviceReceivedAt(announcement.getServiceReceivedAt())
                 .hasMyBid(myBid != null)
                 .company(CompanyResponse.from(clientInfo))
                 .myBid(myBid == null ? null : MyBidSummaryResponse.from(myBid))

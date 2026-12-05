@@ -16,7 +16,7 @@ public class SettlementCompletionGuard {
     public void requireCompleted(Long announcementId) {
         var announcement = announcements.findById(announcementId)
                 .orElseThrow(() -> new CustomException(ErrorCode.NOT_FOUND));
-        if (announcement.getProgressStep() != AnnouncementProgressStepEnum.STEP_7_COMPLETED) {
+        if (announcement.getProgressStep().getStepNumber() != AnnouncementProgressStepEnum.STEP_6_RECEIVED.getStepNumber()) {
             throw new CustomException(ErrorCode.PAYMENT_EXECUTION_CONFLICT);
         }
     }
