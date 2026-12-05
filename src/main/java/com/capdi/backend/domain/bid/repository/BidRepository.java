@@ -48,7 +48,7 @@ public interface BidRepository extends JpaRepository<Bid, Long> {
     /** 취소·완료되지 않은 공고에 달린 입찰 수. 잠금 읽기라 대기 중 커밋된 입찰도 보인다. */
     @Query(value = "SELECT COUNT(*) FROM bids b JOIN announcement a ON a.announcement_code = b.announcement_code "
             + "WHERE a.client_info_id = :clientInfoId AND a.status <> 'CANCELLED' "
-            + "AND a.progress_step <> 'STEP_7_COMPLETED' FOR SHARE", nativeQuery = true)
+            + "AND a.progress_step NOT IN ('STEP_6_RECEIVED', 'STEP_7_COMPLETED') FOR SHARE", nativeQuery = true)
     long countInProgressBidsByClientInfoIdWithLock(@Param("clientInfoId") Long clientInfoId);
 
     @Modifying

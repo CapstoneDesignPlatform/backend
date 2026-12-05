@@ -70,7 +70,7 @@ public class ClientAnnouncementListResponse {
                 Map<Long, ExpertProfile> expertProfileMap) {
 
             AnnouncementProgressStepEnum step = announcement.getProgressStep();
-            boolean isAfterSelection = step.ordinal() >= AnnouncementProgressStepEnum.STEP_4_DIAGNOSIS_STARTED.ordinal();
+            boolean isAfterSelection = step.getStepNumber() >= AnnouncementProgressStepEnum.STEP_4_DIAGNOSIS_STARTED.getStepNumber();
 
             List<BidExpertDto> bidDtos = bids.stream()
                     .filter(bid -> !isAfterSelection || bid.getStatus() == BidStatusEnum.SELECTED)

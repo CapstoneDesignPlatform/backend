@@ -100,6 +100,15 @@ public class Announcement extends BaseTimeEntity {
     @Column(name = "open_reminder_sent_at")
     private java.time.LocalDateTime openReminderSentAt;
 
+    @Column(name = "service_completed_at")
+    private java.time.LocalDateTime serviceCompletedAt;
+
+    @Column(name = "service_completion_note", length = 1000)
+    private String serviceCompletionNote;
+
+    @Column(name = "service_received_at")
+    private java.time.LocalDateTime serviceReceivedAt;
+
     public long nextSelectionRound() {
         return ++selectionRound;
     }
@@ -110,6 +119,17 @@ public class Announcement extends BaseTimeEntity {
 
     public void updateProgressStep(AnnouncementProgressStepEnum newStep) {
         this.progressStep = newStep;
+    }
+
+    public void markServiceCompleted(String note, java.time.LocalDateTime completedAt) {
+        this.serviceCompletionNote = note;
+        this.serviceCompletedAt = completedAt;
+        this.progressStep = AnnouncementProgressStepEnum.STEP_5_SERVICE_PERFORMED;
+    }
+
+    public void markServiceReceived(java.time.LocalDateTime receivedAt) {
+        this.serviceReceivedAt = receivedAt;
+        this.progressStep = AnnouncementProgressStepEnum.STEP_6_RECEIVED;
     }
 
     public boolean isOwnedBy(Long userId) {

@@ -52,6 +52,15 @@ public class AnnouncementDetailResponse {
     @JsonProperty("selection_round")
     private long selectionRound;
 
+    @JsonProperty("service_completion_note")
+    private String serviceCompletionNote;
+
+    @JsonProperty("service_completed_at")
+    private java.time.LocalDateTime serviceCompletedAt;
+
+    @JsonProperty("service_received_at")
+    private java.time.LocalDateTime serviceReceivedAt;
+
     @JsonProperty("progress_step_label")
     private String progressStepLabel;
 
@@ -67,7 +76,7 @@ public class AnnouncementDetailResponse {
 
         AnnouncementProgressStepEnum step = announcement.getProgressStep();
         boolean isSelectionStep = step == AnnouncementProgressStepEnum.STEP_3_EXPERT_SELECTION;
-        boolean showContact = step.ordinal() >= AnnouncementProgressStepEnum.STEP_4_DIAGNOSIS_STARTED.ordinal();
+        boolean showContact = step.getStepNumber() >= AnnouncementProgressStepEnum.STEP_4_DIAGNOSIS_STARTED.getStepNumber();
 
         List<BidDto> bidDtos = bids.stream()
                 .filter(b -> isSelectionStep || b.getStatus() == BidStatusEnum.SELECTED)
@@ -88,6 +97,9 @@ public class AnnouncementDetailResponse {
                 .status(announcement.getStatus().name())
                 .progressStep(step.getStepNumber())
                 .selectionRound(announcement.getSelectionRound())
+                .serviceCompletionNote(announcement.getServiceCompletionNote())
+                .serviceCompletedAt(announcement.getServiceCompletedAt())
+                .serviceReceivedAt(announcement.getServiceReceivedAt())
                 .progressStepLabel(step.getLabel())
                 .bids(bidDtos)
                 .clientInfo(ClientInfoDto.from(announcement.getClientInfo()))
