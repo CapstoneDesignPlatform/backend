@@ -4,7 +4,8 @@ import java.util.Arrays;
 
 public enum FileTypeEnum {
     CERTIFICATE,
-    BUSINESS_REGISTRATION;
+    BUSINESS_REGISTRATION,
+    SERVICE_DELIVERABLE;
 
     public static FileTypeEnum from(String value) {
         String normalizedValue = value == null ? null : value.trim();

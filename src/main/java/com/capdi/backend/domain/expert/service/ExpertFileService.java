@@ -183,6 +183,14 @@ public class ExpertFileService {
         return new DocumentDownload(readableResource(file), file.getOriginalName(), file.getMimeType().getMimeType());
     }
 
+    public DocumentDownload downloadServiceDeliverableFile(Long fileId) {
+        ExpertFile file = getExpertFile(fileId);
+        if (file.getFileType() != FileTypeEnum.SERVICE_DELIVERABLE) {
+            throw new CustomException(ErrorCode.NOT_FOUND);
+        }
+        return new DocumentDownload(readableResource(file), file.getOriginalName(), file.getMimeType().getMimeType());
+    }
+
     private Resource readableResource(ExpertFile expertFile) {
         try {
             Path filePath = Paths.get(expertFile.getFilePath()).toAbsolutePath().normalize();

@@ -89,7 +89,7 @@ public class AnnouncementService {
 
         Announcement current = all.stream()
                 .filter(a -> a.getStatus() != AnnouncementStatusEnum.CANCELLED
-                        && a.getProgressStep() != AnnouncementProgressStepEnum.STEP_7_COMPLETED)
+                        && a.getProgressStep().getStepNumber() != AnnouncementProgressStepEnum.STEP_6_RECEIVED.getStepNumber())
                 .findFirst()
                 .orElse(null);
 
