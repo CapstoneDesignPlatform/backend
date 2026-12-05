@@ -9,6 +9,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "announcement_deliverables", uniqueConstraints = {
@@ -41,4 +42,43 @@ public class AnnouncementDeliverable extends BaseTimeEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "document_type", nullable = false, length = 40)
     private ServiceDeliverableTypeEnum documentType;
+
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "review_status", nullable = false, length = 30)
+    private DeliverableReviewStatusEnum reviewStatus = DeliverableReviewStatusEnum.DRAFT;
+
+    @Builder.Default
+    @Column(name = "revision_no", nullable = false)
+    private int revisionNo = 1;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "replaces_deliverable_id")
+    private AnnouncementDeliverable replaces;
+
+    @Column(name = "withdrawn_at")
+    private LocalDateTime withdrawnAt;
+
+    public void submitForReview() {
+        if (reviewStatus == DeliverableReviewStatusEnum.DRAFT) {
+            reviewStatus = DeliverableReviewStatusEnum.PENDING_REVIEW;
+        }
+    }
+
+    public void requestRevision() {
+        reviewStatus = DeliverableReviewStatusEnum.REVISION_REQUESTED;
+    }
+
+    public void accept() {
+        reviewStatus = DeliverableReviewStatusEnum.ACCEPTED;
+    }
+
+    public void supersede() {
+        reviewStatus = DeliverableReviewStatusEnum.SUPERSEDED;
+    }
+
+    public void withdraw(LocalDateTime at) {
+        reviewStatus = DeliverableReviewStatusEnum.WITHDRAWN;
+        withdrawnAt = at;
+    }
 }

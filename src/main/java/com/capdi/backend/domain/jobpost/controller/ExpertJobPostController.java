@@ -6,6 +6,7 @@ import com.capdi.backend.domain.jobpost.service.JobPostService;
 import com.capdi.backend.domain.announcement.dto.ServiceCompletionRequest;
 import com.capdi.backend.domain.announcement.dto.ServiceDeliverableResponse;
 import com.capdi.backend.domain.announcement.dto.ServiceProgressResponse;
+import com.capdi.backend.domain.announcement.dto.ServiceRevisionRequestResponse;
 import com.capdi.backend.domain.announcement.service.AnnouncementServiceProgressService;
 import com.capdi.backend.domain.expert.service.ExpertFileService;
 import com.capdi.backend.global.jwt.CustomUserDetails;
@@ -19,6 +20,8 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -77,6 +80,35 @@ public class ExpertJobPostController {
             @PathVariable String announcementCode) {
         return ResponseEntity.ok(ApiResponse.ok(progressService.listForExpert(
                 userDetails.getUserId(), announcementCode)));
+    }
+
+    @PutMapping(value = "/{announcementCode}/deliverables/{deliverableId}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<ServiceDeliverableResponse>> replaceDeliverable(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable String announcementCode,
+            @PathVariable Long deliverableId,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "type", required = false) String type) {
+        return ResponseEntity.ok(ApiResponse.ok(progressService.replaceForExpert(
+                userDetails.getUserId(), announcementCode, deliverableId, file, type)));
+    }
+
+    @DeleteMapping("/{announcementCode}/deliverables/{deliverableId}")
+    public ResponseEntity<ApiResponse<ServiceDeliverableResponse>> deleteDraftDeliverable(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable String announcementCode,
+            @PathVariable Long deliverableId) {
+        return ResponseEntity.ok(ApiResponse.ok(progressService.deleteDraftForExpert(
+                userDetails.getUserId(), announcementCode, deliverableId)));
+    }
+
+    @GetMapping("/{announcementCode}/deliverables/{deliverableId}/revision-requests")
+    public ResponseEntity<ApiResponse<List<ServiceRevisionRequestResponse>>> getRevisionRequests(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable String announcementCode,
+            @PathVariable Long deliverableId) {
+        return ResponseEntity.ok(ApiResponse.ok(progressService.revisionHistoryForExpert(
+                userDetails.getUserId(), announcementCode, deliverableId)));
     }
 
     @GetMapping("/{announcementCode}/deliverables/{deliverableId}/download")

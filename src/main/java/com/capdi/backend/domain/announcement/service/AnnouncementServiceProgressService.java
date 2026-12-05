@@ -3,12 +3,19 @@ package com.capdi.backend.domain.announcement.service;
 import com.capdi.backend.domain.announcement.dto.ServiceCompletionRequest;
 import com.capdi.backend.domain.announcement.dto.ServiceDeliverableResponse;
 import com.capdi.backend.domain.announcement.dto.ServiceProgressResponse;
+import com.capdi.backend.domain.announcement.dto.ServiceRevisionRequestInput;
+import com.capdi.backend.domain.announcement.dto.ServiceRevisionRequestResponse;
 import com.capdi.backend.domain.announcement.entity.Announcement;
 import com.capdi.backend.domain.announcement.entity.AnnouncementDeliverable;
+import com.capdi.backend.domain.announcement.entity.AnnouncementDeliverableRevisionRequest;
 import com.capdi.backend.domain.announcement.entity.AnnouncementProgressStepEnum;
 import com.capdi.backend.domain.announcement.entity.AnnouncementStatusEnum;
+import com.capdi.backend.domain.announcement.entity.DeliverableReviewStatusEnum;
+import com.capdi.backend.domain.announcement.entity.RevisionRequestStatusEnum;
+import com.capdi.backend.domain.announcement.entity.RevisionRequesterTypeEnum;
 import com.capdi.backend.domain.announcement.entity.ServiceDeliverableTypeEnum;
 import com.capdi.backend.domain.announcement.repository.AnnouncementDeliverableRepository;
+import com.capdi.backend.domain.announcement.repository.AnnouncementDeliverableRevisionRequestRepository;
 import com.capdi.backend.domain.announcement.repository.AnnouncementRepository;
 import com.capdi.backend.domain.bid.entity.Bid;
 import com.capdi.backend.domain.bid.entity.BidStatusEnum;
@@ -27,7 +34,9 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -38,6 +47,7 @@ public class AnnouncementServiceProgressService {
 
     private final AnnouncementRepository announcements;
     private final AnnouncementDeliverableRepository deliverables;
+    private final AnnouncementDeliverableRevisionRequestRepository revisionRequests;
     private final BidRepository bids;
     private final ExpertFileRepository files;
     private final ExpertFileService fileService;
@@ -91,11 +101,106 @@ public class AnnouncementServiceProgressService {
             }
             throw new CustomException(ErrorCode.SERVICE_NOT_IN_PROGRESS);
         }
-        if (deliverables.countByAnnouncement_Id(announcement.getId()) < 1) {
+        List<AnnouncementDeliverable> current = currentDeliverables(announcement);
+        if (current.isEmpty()) {
             throw new CustomException(ErrorCode.SERVICE_DELIVERABLE_REQUIRED);
         }
+        current.forEach(AnnouncementDeliverable::submitForReview);
         announcement.markServiceCompleted(request.completionNote().trim(), LocalDateTime.now());
         return ServiceProgressResponse.from(announcement);
+    }
+
+    @Transactional
+    public ServiceDeliverableResponse replaceForExpert(
+            Long expertUserId, String code, Long deliverableId, MultipartFile replacementFile, String requestedType) {
+        Announcement announcement = lockAnnouncement(code);
+        requireSelectedExpert(announcement, expertUserId);
+        AnnouncementDeliverable previous = findDeliverable(announcement, deliverableId);
+        boolean isDraft = announcement.getProgressStep() == AnnouncementProgressStepEnum.STEP_4_DIAGNOSIS_STARTED
+                && previous.getReviewStatus() == DeliverableReviewStatusEnum.DRAFT;
+        boolean isRequested = announcement.getProgressStep() == AnnouncementProgressStepEnum.STEP_5_SERVICE_PERFORMED
+                && previous.getReviewStatus() == DeliverableReviewStatusEnum.REVISION_REQUESTED;
+        if ((!isDraft && !isRequested) || announcement.getStatus() != AnnouncementStatusEnum.CLOSED) {
+            throw new CustomException(ErrorCode.DELIVERABLE_NOT_EDITABLE);
+        }
+        if (replacementFile == null || replacementFile.isEmpty()) {
+            throw new CustomException(ErrorCode.INVALID_INPUT);
+        }
+
+        ServiceDeliverableTypeEnum type = requestedType == null || requestedType.isBlank()
+                ? previous.getDocumentType() : parseType(requestedType);
+        ExpertFileUploadResponse uploaded = fileService.uploadFile(expertUserId, replacementFile, "SERVICE_DELIVERABLE");
+        ExpertFile file = files.findById(uploaded.getFile().getId())
+                .orElseThrow(() -> new CustomException(ErrorCode.NOT_FOUND));
+        var expert = users.findById(expertUserId)
+                .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
+
+        AnnouncementDeliverable replacement = deliverables.saveAndFlush(AnnouncementDeliverable.builder()
+                .announcement(announcement)
+                .file(file)
+                .uploadedBy(expert)
+                .documentType(type)
+                .reviewStatus(isRequested
+                        ? DeliverableReviewStatusEnum.PENDING_REVIEW : DeliverableReviewStatusEnum.DRAFT)
+                .revisionNo(previous.getRevisionNo() + 1)
+                .replaces(previous)
+                .build());
+        previous.supersede();
+        if (isRequested) {
+            LocalDateTime now = LocalDateTime.now();
+            revisionRequests.findAllByDeliverable_IdOrderByIdAsc(previous.getId()).stream()
+                    .filter(request -> request.getStatus() == RevisionRequestStatusEnum.OPEN)
+                    .forEach(request -> request.markResubmitted(replacement, now));
+        }
+        return asResponse(replacement, expertDownloadPath(code, replacement.getId()));
+    }
+
+    @Transactional
+    public ServiceDeliverableResponse deleteDraftForExpert(Long expertUserId, String code, Long deliverableId) {
+        Announcement announcement = lockAnnouncement(code);
+        requireSelectedExpert(announcement, expertUserId);
+        AnnouncementDeliverable deliverable = findDeliverable(announcement, deliverableId);
+        if (announcement.getProgressStep() != AnnouncementProgressStepEnum.STEP_4_DIAGNOSIS_STARTED
+                || deliverable.getReviewStatus() != DeliverableReviewStatusEnum.DRAFT) {
+            throw new CustomException(ErrorCode.DELIVERABLE_NOT_EDITABLE);
+        }
+        deliverable.withdraw(LocalDateTime.now());
+        return asResponse(deliverable, null);
+    }
+
+    @Transactional
+    public ServiceRevisionRequestResponse rejectAsMember(
+            Long clientUserId, String code, Long deliverableId, ServiceRevisionRequestInput request) {
+        if (clientUserId == null) throw new CustomException(ErrorCode.UNAUTHORIZED);
+        Announcement announcement = lockAnnouncement(code);
+        if (!announcement.isOwnedBy(clientUserId)) throw new CustomException(ErrorCode.ANNOUNCEMENT_FORBIDDEN);
+        var requester = users.findById(clientUserId)
+                .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
+        return reject(announcement, deliverableId, request, requester, RevisionRequesterTypeEnum.MEMBER);
+    }
+
+    @Transactional
+    public ServiceRevisionRequestResponse rejectAsGuest(
+            String code, Long deliverableId, ServiceRevisionRequestInput request, String verifiedPhone) {
+        Announcement announcement = lockAnnouncement(code);
+        if (!announcement.isGuestOwnedBy(verifiedPhone)) throw new CustomException(ErrorCode.ANNOUNCEMENT_FORBIDDEN);
+        return reject(announcement, deliverableId, request, null, RevisionRequesterTypeEnum.GUEST);
+    }
+
+    public List<ServiceRevisionRequestResponse> revisionHistoryForExpert(
+            Long expertUserId, String code, Long deliverableId) {
+        Announcement announcement = findAnnouncement(code);
+        requireSelectedExpert(announcement, expertUserId);
+        AnnouncementDeliverable requested = findDeliverable(announcement, deliverableId);
+        List<AnnouncementDeliverable> allDeliverables = deliverables
+                .findAllByAnnouncement_IdOrderByIdAsc(announcement.getId());
+        Set<Long> chain = revisionChain(requested, allDeliverables);
+        return revisionRequests.findAllByDeliverable_Announcement_IdOrderByIdAsc(announcement.getId()).stream()
+                .filter(item -> chain.contains(item.getDeliverable().getId())
+                        || item.getReplacementDeliverable() != null
+                        && chain.contains(item.getReplacementDeliverable().getId()))
+                .map(ServiceRevisionRequestResponse::from)
+                .toList();
     }
 
     @Transactional
@@ -141,6 +246,7 @@ public class AnnouncementServiceProgressService {
         Announcement announcement = findAnnouncement(code);
         requireSelectedExpert(announcement, expertUserId);
         AnnouncementDeliverable deliverable = findDeliverable(announcement, deliverableId);
+        requireDownloadable(deliverable);
         return fileService.downloadServiceDeliverableFile(deliverable.getFile().getId());
     }
 
@@ -149,6 +255,7 @@ public class AnnouncementServiceProgressService {
         if (!announcement.isOwnedBy(clientUserId)) throw new CustomException(ErrorCode.ANNOUNCEMENT_FORBIDDEN);
         requireDeliverablesReleased(announcement);
         AnnouncementDeliverable deliverable = findDeliverable(announcement, deliverableId);
+        requireDownloadable(deliverable);
         return fileService.downloadServiceDeliverableFile(deliverable.getFile().getId());
     }
 
@@ -157,6 +264,7 @@ public class AnnouncementServiceProgressService {
         if (!announcement.isGuestOwnedBy(verifiedPhone)) throw new CustomException(ErrorCode.ANNOUNCEMENT_FORBIDDEN);
         requireDeliverablesReleased(announcement);
         AnnouncementDeliverable deliverable = findDeliverable(announcement, deliverableId);
+        requireDownloadable(deliverable);
         return fileService.downloadServiceDeliverableFile(deliverable.getFile().getId());
     }
 
@@ -166,8 +274,49 @@ public class AnnouncementServiceProgressService {
             return ServiceProgressResponse.from(announcement);
         }
         requireServiceStep(announcement, AnnouncementProgressStepEnum.STEP_5_SERVICE_PERFORMED);
+        List<AnnouncementDeliverable> current = currentDeliverables(announcement);
+        if (current.isEmpty()) throw new CustomException(ErrorCode.SERVICE_DELIVERABLE_REQUIRED);
+        if (current.stream().anyMatch(item -> item.getReviewStatus() == DeliverableReviewStatusEnum.REVISION_REQUESTED
+                || item.getReviewStatus() == DeliverableReviewStatusEnum.DRAFT)) {
+            throw new CustomException(ErrorCode.SERVICE_REVISION_REQUIRED);
+        }
+        current.stream().filter(item -> item.getReviewStatus() == DeliverableReviewStatusEnum.PENDING_REVIEW)
+                .forEach(AnnouncementDeliverable::accept);
+        LocalDateTime now = LocalDateTime.now();
+        revisionRequests.findAllByDeliverable_Announcement_IdAndStatusIn(announcement.getId(),
+                        List.of(RevisionRequestStatusEnum.OPEN, RevisionRequestStatusEnum.RESUBMITTED))
+                .forEach(request -> request.resolve(now));
         announcement.markServiceReceived(LocalDateTime.now());
         return ServiceProgressResponse.from(announcement);
+    }
+
+    private ServiceRevisionRequestResponse reject(
+            Announcement announcement,
+            Long deliverableId,
+            ServiceRevisionRequestInput request,
+            com.capdi.backend.domain.user.entity.User requester,
+            RevisionRequesterTypeEnum requesterType) {
+        if (request == null || request.message() == null || request.message().isBlank()) {
+            throw new CustomException(ErrorCode.INVALID_INPUT);
+        }
+        if (announcement.getStatus() != AnnouncementStatusEnum.CLOSED
+                || announcement.getProgressStep() != AnnouncementProgressStepEnum.STEP_5_SERVICE_PERFORMED) {
+            throw new CustomException(ErrorCode.SERVICE_NOT_IN_PROGRESS);
+        }
+        AnnouncementDeliverable deliverable = findDeliverable(announcement, deliverableId);
+        if (deliverable.getReviewStatus() != DeliverableReviewStatusEnum.PENDING_REVIEW) {
+            throw new CustomException(ErrorCode.DELIVERABLE_NOT_EDITABLE);
+        }
+        deliverable.requestRevision();
+        AnnouncementDeliverableRevisionRequest revisionRequest = revisionRequests.save(
+                AnnouncementDeliverableRevisionRequest.builder()
+                        .deliverable(deliverable)
+                        .requestedBy(requester)
+                        .requesterType(requesterType)
+                        .message(request.message().trim())
+                        .build());
+        revisionRequests.flush();
+        return ServiceRevisionRequestResponse.from(revisionRequest);
     }
 
     private void validateBatch(List<MultipartFile> uploadFiles, List<String> types) {
@@ -219,13 +368,45 @@ public class AnnouncementServiceProgressService {
     }
 
     private List<ServiceDeliverableResponse> listDeliverables(Announcement announcement, String downloadPathTemplate) {
-        return deliverables.findAllByAnnouncement_IdOrderByIdAsc(announcement.getId()).stream()
+        return currentDeliverables(announcement).stream()
                 .map(item -> asResponse(item, downloadPathTemplate.replace("{id}", item.getId().toString())))
                 .toList();
     }
 
     private ServiceDeliverableResponse asResponse(AnnouncementDeliverable deliverable, String downloadPath) {
-        return ServiceDeliverableResponse.from(deliverable, downloadPath);
+        var latestRequest = revisionRequests.findFirstByDeliverable_IdOrderByIdDesc(deliverable.getId())
+                .or(() -> revisionRequests.findFirstByReplacementDeliverable_IdOrderByIdDesc(deliverable.getId()))
+                .orElse(null);
+        return ServiceDeliverableResponse.from(deliverable, downloadPath, latestRequest);
+    }
+
+    private List<AnnouncementDeliverable> currentDeliverables(Announcement announcement) {
+        return deliverables.findCurrentByAnnouncementId(announcement.getId(),
+                List.of(DeliverableReviewStatusEnum.SUPERSEDED, DeliverableReviewStatusEnum.WITHDRAWN));
+    }
+
+    private void requireDownloadable(AnnouncementDeliverable deliverable) {
+        if (deliverable.getReviewStatus() == DeliverableReviewStatusEnum.SUPERSEDED
+                || deliverable.getReviewStatus() == DeliverableReviewStatusEnum.WITHDRAWN) {
+            throw new CustomException(ErrorCode.NOT_FOUND);
+        }
+    }
+
+    private Set<Long> revisionChain(AnnouncementDeliverable requested, List<AnnouncementDeliverable> all) {
+        Set<Long> ids = new HashSet<>();
+        AnnouncementDeliverable root = requested;
+        while (root.getReplaces() != null) root = root.getReplaces();
+        ids.add(root.getId());
+        boolean changed;
+        do {
+            changed = false;
+            for (AnnouncementDeliverable item : all) {
+                if (item.getReplaces() != null && ids.contains(item.getReplaces().getId()) && ids.add(item.getId())) {
+                    changed = true;
+                }
+            }
+        } while (changed);
+        return ids;
     }
 
     private String expertDownloadPath(String code, Long id) {

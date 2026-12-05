@@ -74,6 +74,8 @@ public enum ErrorCode {
     ANNOUNCEMENT_NOT_EDITABLE(HttpStatus.CONFLICT, "마감 전 공고의 기업정보만 수정할 수 있습니다."),
     SERVICE_NOT_IN_PROGRESS(HttpStatus.CONFLICT, "서비스 수행 단계에서만 처리할 수 있습니다."),
     SERVICE_DELIVERABLE_REQUIRED(HttpStatus.CONFLICT, "서비스 완료를 위해 결과물 파일을 하나 이상 등록해야 합니다."),
+    SERVICE_REVISION_REQUIRED(HttpStatus.CONFLICT, "수정 요청된 파일을 다시 제출해야 수령 확인할 수 있습니다."),
+    DELIVERABLE_NOT_EDITABLE(HttpStatus.CONFLICT, "현재 상태에서는 파일을 수정하거나 삭제할 수 없습니다."),
     ANNOUNCEMENT_NOT_CLOSEABLE(HttpStatus.CONFLICT, "마감 가능한 상태의 공고가 아닙니다."),
     NO_BIDS_TO_CLOSE(HttpStatus.CONFLICT, "입찰 신청이 없어 마감할 수 없습니다."),
     ANNOUNCEMENT_NOT_IN_SELECTION_STEP(HttpStatus.CONFLICT, "전문가 선택 가능한 상태의 공고가 아닙니다."),

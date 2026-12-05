@@ -2,11 +2,14 @@ package com.capdi.backend.domain.announcement.controller;
 
 import com.capdi.backend.domain.announcement.dto.ServiceDeliverableResponse;
 import com.capdi.backend.domain.announcement.dto.ServiceProgressResponse;
+import com.capdi.backend.domain.announcement.dto.ServiceRevisionRequestInput;
+import com.capdi.backend.domain.announcement.dto.ServiceRevisionRequestResponse;
 import com.capdi.backend.domain.announcement.service.AnnouncementServiceProgressService;
 import com.capdi.backend.domain.expert.service.ExpertFileService;
 import com.capdi.backend.global.jwt.CustomUserDetails;
 import com.capdi.backend.global.jwt.JwtUtil;
 import com.capdi.backend.global.response.ApiResponse;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
@@ -18,6 +21,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -83,6 +87,27 @@ public class AnnouncementServiceProgressController {
             @RequestHeader(value = "X-Phone-Token", required = false) String phoneToken) {
         return ResponseEntity.ok(ApiResponse.ok(progressService.receiveAsGuest(
                 announcementCode, jwtUtil.getVerifiedPhone(phoneToken))));
+    }
+
+    @PatchMapping("/{announcementCode}/deliverables/{deliverableId}/rejection")
+    @PreAuthorize("hasRole('CLIENT')")
+    public ResponseEntity<ApiResponse<ServiceRevisionRequestResponse>> rejectMemberDeliverable(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable String announcementCode,
+            @PathVariable Long deliverableId,
+            @RequestBody @Valid ServiceRevisionRequestInput request) {
+        return ResponseEntity.ok(ApiResponse.ok(progressService.rejectAsMember(
+                userDetails.getUserId(), announcementCode, deliverableId, request)));
+    }
+
+    @PatchMapping("/guest/{announcementCode}/deliverables/{deliverableId}/rejection")
+    public ResponseEntity<ApiResponse<ServiceRevisionRequestResponse>> rejectGuestDeliverable(
+            @PathVariable String announcementCode,
+            @PathVariable Long deliverableId,
+            @RequestHeader(value = "X-Phone-Token", required = false) String phoneToken,
+            @RequestBody @Valid ServiceRevisionRequestInput request) {
+        return ResponseEntity.ok(ApiResponse.ok(progressService.rejectAsGuest(
+                announcementCode, deliverableId, request, jwtUtil.getVerifiedPhone(phoneToken))));
     }
 
     private ResponseEntity<Resource> download(ExpertFileService.DocumentDownload document) {
