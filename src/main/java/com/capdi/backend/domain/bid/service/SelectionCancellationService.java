@@ -26,21 +26,21 @@ public class SelectionCancellationService {
         // Serialize against order creation/preparation/completion before locking the announcement.
         String role=sources.userType(userId,true).orElseThrow(()->new CustomException(ErrorCode.UNAUTHORIZED));
         if(!"CLIENT".equals(role))throw new CustomException(ErrorCode.FORBIDDEN);
-        return cancelLocked(userId,code,bidId,request,false);
+        return cancelLocked(userId,code,bidId,request,false,null);
     }
 
-    public SelectionCancelResponse cancelGuest(String code, Long bidId, SelectionCancelRequest request) {
-        return cancelLocked(null,code,bidId,request,true);
+    public SelectionCancelResponse cancelGuest(String code, Long bidId, SelectionCancelRequest request, String verifiedPhone) {
+        return cancelLocked(null,code,bidId,request,true,verifiedPhone);
     }
 
     private SelectionCancelResponse cancelLocked(Long actor, String code, Long bidId,
-                                                 SelectionCancelRequest request, boolean guest) {
+                                                 SelectionCancelRequest request, boolean guest, String verifiedPhone) {
         if(request==null || request.getSelectionRound()==null || request.getSelectionRound()<1
                 || request.getReason()==null || request.getReason().isBlank() || request.getReason().length()>500)
             throw new CustomException(ErrorCode.INVALID_INPUT);
         var announcement=sources.lockAnnouncement(code)
                 .orElseThrow(()->new CustomException(ErrorCode.ANNOUNCEMENT_NOT_FOUND));
-        if(guest ? !history.isGuest(code) : !actor.equals(announcement.ownerId()))
+        if(guest ? history.guestContact(code).filter(c->com.capdi.backend.global.util.PhoneNumbers.sameNumber(c,verifiedPhone)).isEmpty() : !actor.equals(announcement.ownerId()))
             throw new CustomException(ErrorCode.ANNOUNCEMENT_FORBIDDEN);
         long round=request.getSelectionRound();
         if(announcement.selectionRound()!=round)throw new CustomException(ErrorCode.SELECTION_CHANGED);

@@ -83,10 +83,10 @@ public class FinancialReviewService {
     public FinancialReviewResponse createSettlement(Long admin,Long payment) {
         role(admin,"ADMIN",true);var p=payment(payment,true);
         completionGuard.requireCompleted(p.getAnnouncementId());
+        var old=settlements.findByPaymentId(payment);
+        if(old.isEmpty() && (p.getStatus()!=PaymentStatus.PAID || !refunds.findByPaymentId(payment).isEmpty()))throw conflict();
         canonical.settlement(admin,payment);
-        var old=settlements.findByPaymentId(payment);if(old.isPresent())return settlement(old.get());
-        if(p.getStatus()!=PaymentStatus.PAID || !refunds.findByPaymentId(payment).isEmpty())throw conflict();
-        return settlement(settlements.saveAndFlush(PaymentSettlementDraft.create(p)));
+        return settlement(settlements.findByPaymentId(payment).orElseThrow(this::missing));
     }
     public FinancialReviewResponse readSettlement(Long admin,Long id) {
         role(admin,"ADMIN",false);return settlement(settlements.findById(id).orElseThrow(this::missing));

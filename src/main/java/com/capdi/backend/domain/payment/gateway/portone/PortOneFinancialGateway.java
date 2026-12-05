@@ -46,7 +46,10 @@ public final class PortOneFinancialGateway implements FinancialGateway {
   try{return call.get();}catch(FinancialGatewayException e){throw e;}catch(Exception e){throw new FinancialGatewayException(RESPONSE_MISMATCH);}
  }
  private JsonNode send(String method,String path,Map<String,String> query,JsonNode body,Command command) {
-  var r=transport.send(method,path,query,body,command.reference());
+  return send(method,path,query,body,command.reference());
+ }
+ private JsonNode send(String method,String path,Map<String,String> query,JsonNode body,String operationKey) {
+  var r=transport.send(method,path,query,body,operationKey);
   if(r.status()==404 && "GET".equals(method))return null;
   if(r.status()!=200 && r.status()!=201 && r.status()!=202)throw new FinancialGatewayException(PROVIDER_ERROR);
   if(r.body()==null || r.body().length>65536)throw new FinancialGatewayException(RESPONSE_MISMATCH);
@@ -131,22 +134,38 @@ public final class PortOneFinancialGateway implements FinancialGateway {
       .put("taxInvoiceKey",text(p,"originalExternalId")).put("taxInvoiceKeyType","TAX_INVOICE_ID");
    response=send("POST","/b2b/tax-invoices/issue-immediately",Map.of("test","true"),body,c);
    if(response==null)return unknown(c,external);response=response.path("taxInvoice");
+   verifyInvoiceSnapshot(c,p,response);
+   String issuedId=id(text(response,"id"));
+   // Issuing and NTS delivery are distinct PortOne operations. Dispatch only
+   // after an authoritative issued response; any ambiguous result is recovered
+   // through GET by the worker and never by repeating either POST.
+   if("ISSUED".equals(text(response,"status"))) {
+    response=send("POST","/b2b/tax-invoices/"+issuedId+"/send-to-nts",
+      Map.of("test","true","taxInvoiceKeyType","TAX_INVOICE_ID","brn",text(p.path("supplier"),"brn")),null,
+      c.reference()+"_nts");
+    if(response==null)return unknown(c,issuedId);
+    response=response.path("taxInvoice");
+   }
   } else response=send("GET","/b2b/tax-invoices/"+id(external==null?c.reference():external),
     Map.of("test","true","taxInvoiceKeyType",external==null?"SUPPLIER":"TAX_INVOICE_ID","brn",text(p.path("supplier"),"brn")),null,c);
   if(response==null)return unknown(c,external);
-  require(c.reference().equals(text(response,"supplierDocumentKey"))
-    && text(response.path("supplier"),"brn").equals(text(p.path("supplier"),"brn"))
-    && text(response.path("recipient"),"brn").equals(text(p.path("recipient"),"brn"))
-    && integer(response.path("totalAmount")).compareTo(p.path("amount").decimalValue())==0
-    && integer(response.path("totalSupplyAmount")).compareTo(p.path("supply").decimalValue())==0
-    && integer(response.path("totalTaxAmount")).compareTo(p.path("vat").decimalValue())==0
-    && text(response,"taxationType").equals(text(p,"taxation")) && text(response,"writeDate").equals(text(p,"writeDate")));
+  verifyInvoiceSnapshot(c,p,response);
   String status=text(response,"status");String id=id(text(response,"id"));if(external!=null)require(external.equals(id));
   State state=Set.of("ISSUED","BEFORE_SENDING","WAITING_SENDING","SENDING","SENDING_COMPLETED","SENDING_FAILED","SENDING_PENDING").contains(status)
     ?State.SUCCEEDED:Set.of("ISSUE_FAILED","REQUEST_FAILED","ISSUANCE_CANCELLED","REQUEST_REFUSED").contains(status)?State.FAILED:Set.of("DRAFTED","DRAFT_PENDING","REQUESTED","REQUEST_PENDING","ISSUE_PENDING","CANCEL_PENDING").contains(status)?State.PENDING:State.UNKNOWN;
   NtsState nts=switch(status){case "SENDING_COMPLETED"->NtsState.SUCCEEDED;case "SENDING_FAILED"->NtsState.FAILED;
     case "WAITING_SENDING","SENDING","SENDING_PENDING"->NtsState.PENDING;default->NtsState.NOT_SENT;};
   return money(c,id,state,nts);
+ }
+ private void verifyInvoiceSnapshot(Command c,JsonNode p,JsonNode response) {
+  require(response!=null && !response.isMissingNode() && !response.isNull()
+    && c.reference().equals(text(response,"supplierDocumentKey"))
+    && text(response.path("supplier"),"brn").equals(text(p.path("supplier"),"brn"))
+    && text(response.path("recipient"),"brn").equals(text(p.path("recipient"),"brn"))
+    && integer(response.path("totalAmount")).compareTo(p.path("amount").decimalValue())==0
+    && integer(response.path("totalSupplyAmount")).compareTo(p.path("supply").decimalValue())==0
+    && integer(response.path("totalTaxAmount")).compareTo(p.path("vat").decimalValue())==0
+    && text(response,"taxationType").equals(text(p,"taxation")) && text(response,"writeDate").equals(text(p,"writeDate")));
  }
  private Evidence payout(Command c,String external) {
   if(external==null)throw new FinancialGatewayException(UNSUPPORTED);

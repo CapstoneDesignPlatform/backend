@@ -88,10 +88,13 @@ public class FinancialWorkflowPersistenceService {
  @Transactional
  public FinancialWorkflowResponse settlement(Long admin,Long payment) {
   role(admin,"ADMIN",true);var p=paid(payment);completionGuard.requireCompleted(p.getAnnouncementId());
-  return FinancialWorkflowResponse.balance(balance(p));
+  var b=balance(p);
+  var draft=settlementDrafts.findByPaymentId(payment).orElseGet(()->settlementDrafts.saveAndFlush(PaymentSettlementDraft.create(p)));
+  return FinancialWorkflowResponse.balance(b,draft);
  }
  public FinancialWorkflowResponse readBalance(Long admin,Long payment) {
-  role(admin,"ADMIN",false);return FinancialWorkflowResponse.balance(balances.findByPaymentId(payment).orElseThrow(this::missing));
+  role(admin,"ADMIN",false);var b=balances.findByPaymentId(payment).orElseThrow(this::missing);
+  return FinancialWorkflowResponse.balance(b,settlementDrafts.findByPaymentId(payment).orElse(null));
  }
  @Transactional
  public FinancialWorkflowResponse decideRefund(Long admin,Long refund,FinancialWorkflowRequests.RefundDecision request) {

@@ -9,9 +9,11 @@ import com.capdi.backend.global.exception.CustomException;
 import com.capdi.backend.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -25,6 +27,8 @@ public class SubscriptionService {
     private final SubscriptionTransactions transactions;
     private final SubscriptionPgClient pg;
     private final BillingKeyCipher cipher;
+    @Value("${subscription.renewal.max-retries:0}") private String renewalMaxRetriesSetting;
+    @Value("${subscription.renewal.retry-delay:PT24H}") private String renewalRetryDelaySetting;
 
     public List<PlanResponse> plans() { return transactions.plans(); }
 
@@ -76,7 +80,7 @@ public class SubscriptionService {
             else if (payment.status() == PaymentStatus.PROCESSING || payment.status() == PaymentStatus.UNKNOWN) {
                 sub = transactions.subscription(payment.subscriptionId());
                 if (sub.encryptedBillingKey() != null)
-                    transactions.complete(orderId, pg.findCharge(sub.customerRef(), orderId));
+                    transactions.complete(orderId, pg.findCharge(sub.customerRef(), orderId), renewalMaxRetries(), renewalRetryDelay());
             }
         } catch (RuntimeException ignored) {
             transactions.unknown(orderId, "PROVIDER_RESULT_UNKNOWN");
@@ -86,6 +90,44 @@ public class SubscriptionService {
     public CurrentResponse current(long userId) { return transactions.current(userId); }
     public List<PaymentResponse> payments(long userId, int page) { return transactions.payments(userId, page); }
     public PaymentResponse payment(long userId, String orderId) { return transactions.ownPayment(userId, orderId); }
+
+    public CurrentResponse setAutoRenew(long userId, AutoRenewRequest request) {
+        if (request == null || request.enabled() == null) throw new CustomException(ErrorCode.INVALID_INPUT);
+        return transactions.setAutoRenew(userId, request.enabled(), Boolean.TRUE.equals(request.consented()), request.consentVersion());
+    }
+
+    /** Processes a bounded batch. All provider calls occur after the short DB claim transaction commits. */
+    public int processDueRenewals(int batchSize) {
+        if (!pg.available() || pg.provider() == null || "DISABLED".equals(pg.provider())) return 0;
+        try { cipher.requireConfigured(); }
+        catch (RuntimeException unavailable) { return 0; }
+        int maxRetries = renewalMaxRetries();
+        Duration retryDelay = renewalRetryDelay();
+        if (maxRetries < 0 || maxRetries > 5 || retryDelay.isNegative() || retryDelay.isZero()) return 0;
+        int handled = 0;
+        for (Long subscriptionId : transactions.dueRenewalIds(batchSize)) {
+            RenewalClaim claim = null;
+            try {
+                var current = transactions.subscription(subscriptionId);
+                if (!current.provider().equals(pg.provider())) continue;
+                claim = transactions.claimDueRenewal(subscriptionId);
+                if (claim == null) continue;
+                var sub = claim.subscription();
+                var charge = claim.lookupOnly()
+                        ? pg.findCharge(sub.customerRef(), claim.payment().orderId())
+                        : pg.charge(cipher.decrypt(sub.encryptedBillingKey(), sub.customerRef()), sub.customerRef(),
+                                claim.payment().orderId(), claim.payment().amount(), claim.payment().currency());
+                transactions.complete(claim.payment().orderId(), charge, maxRetries, retryDelay);
+                handled++;
+            } catch (RuntimeException uncertain) {
+                if (claim != null) {
+                    transactions.unknown(claim.payment().orderId(), "RENEWAL_PROVIDER_RESULT_UNKNOWN");
+                    handled++;
+                }
+            }
+        }
+        return handled;
+    }
 
     private void handleRegistration(String orderId, Subscription sub, SubscriptionPgClient.Registration result) {
         if (result == null || result.outcome() == null || result.outcome() == Outcome.UNKNOWN) {
@@ -113,6 +155,16 @@ public class SubscriptionService {
         if (!pg.available() || pg.provider() == null || !pg.provider().matches("[A-Z0-9_]{1,40}")
                 || "DISABLED".equals(pg.provider())) throw SubscriptionException.unavailable();
         cipher.requireConfigured();
+    }
+
+    private int renewalMaxRetries() {
+        try { return Integer.parseInt(renewalMaxRetriesSetting); }
+        catch (RuntimeException invalid) { return -1; }
+    }
+
+    private Duration renewalRetryDelay() {
+        try { return Duration.parse(renewalRetryDelaySetting); }
+        catch (RuntimeException invalid) { return Duration.ZERO; }
     }
 
     private String hash(String value) {

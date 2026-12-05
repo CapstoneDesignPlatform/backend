@@ -59,7 +59,7 @@ import static org.mockito.Mockito.*;
         "server.address=127.0.0.1","spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
         "spring.flyway.enabled=true","spring.flyway.baseline-on-migrate=false","spring.flyway.validate-on-migrate=true",
         "spring.jpa.hibernate.ddl-auto=validate","spring.jpa.show-sql=false","logging.level.org.hibernate.SQL=OFF",
-        "nts.business.enabled=false"})
+        "nts.business.enabled=false","subscription.billing-key-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="})
 class FinancialWorkflowMySqlIntegrationTest {
  @Autowired FakePayoutProvider fakePayout;
  @Autowired FakeTaxInvoiceProvider fakeTax;
@@ -71,6 +71,7 @@ class FinancialWorkflowMySqlIntegrationTest {
         @Bean @Primary FakePayoutProvider fakePayout(){return new FakePayoutProvider();}
         @Bean @Primary FakePaymentGateway fakeGateway(){return new FakePaymentGateway();}
         @Bean @Primary FakeFinancialGateway fakeFinancialGateway(){return new FakeFinancialGateway();}
+        @Bean @Primary FakeSubscriptionPgClient fakeSubscriptionPgClient(){return new FakeSubscriptionPgClient();}
         @Bean @Primary com.capdi.backend.domain.payment.config.FinancialPolicy reviewedPolicy(){
             return new com.capdi.backend.domain.payment.config.FinancialPolicy(EnumSet.allOf(FinancialGateway.Kind.class),
                 "SYNTHETIC_REVIEWED_V1",true,Set.of("1234567891"),"contract-synthetic");
@@ -113,7 +114,7 @@ class FinancialWorkflowMySqlIntegrationTest {
     record Fixture(long client,long expert,long payment) { }
     record Reply(int status,JsonNode data,String body) { }
     @BeforeEach void setup() throws Exception {
-        fake.reset();finance.reset();fakePayout.reset();fakeTax.reset();taxAuthorized.set(false);reset(financeOperations);((MutableClock)clock).reset();
+        fake.reset();finance.reset();fakePayout.reset();fakeTax.reset();fakeSubscription.reset();taxAuthorized.set(false);reset(financeOperations);((MutableClock)clock).reset();
         try(var c=dataSource.getConnection()) {
             assertThat(c.getCatalog()).isEqualTo("capdi_issue57_financial_test");
             assertThat(c.getMetaData().getURL()).startsWith(MYSQL.getJdbcUrl());
@@ -144,6 +145,38 @@ class FinancialWorkflowMySqlIntegrationTest {
         assertThat(result.status()).isEqualTo(201);
         return new Fixture(values[0],values[1],result.data().path("payment_id").asLong());
     }
+
+    /** Creates the client request, expert bid, selection, and payment order through HTTP. */
+    Fixture userJourneyOrder() throws Exception {
+        long[] people = new TransactionTemplate(manager).execute(tx -> {
+            User client = users.saveAndFlush(User.builder().userType(UserTypeEnum.CLIENT).name("Synthetic Journey Client")
+                    .email(UUID.randomUUID()+"@example.test").phone("01000000000").build());
+            clients.saveAndFlush(ClientInfo.builder().user(client).representativeName("Synthetic Journey Client")
+                    .contact("01000000000").email("synthetic@example.test").companyName("Synthetic Journey Company")
+                    .businessNumber("1234567891").address("Synthetic Test Address").build());
+            User expert = users.saveAndFlush(User.builder().userType(UserTypeEnum.EXPERT).name("Synthetic Journey Expert")
+                    .email(UUID.randomUUID()+"@example.test").phone("01000000000").build());
+            var profile=ExpertProfile.createDefault(expert,"Synthetic Journey Expert");
+            profile.updateVerificationStatus(VerificationStatusEnum.APPROVED,null);
+            profiles.saveAndFlush(profile);
+            return new long[]{client.getId(), expert.getId()};
+        });
+        var announcement = send(people[0],UserTypeEnum.CLIENT,HttpMethod.POST,"/announcements",Map.of(
+                "industry","CONSTRUCTION","purpose","ETC","businessOwnerType","CORPORATION",
+                "capital",1000000,"capitalScale",1000,"diagnosisReason","CAPITAL_CHANGE"),null);
+        assertThat(announcement.status()).as("announcement create: %s",announcement.body()).isEqualTo(201);
+        String code = announcement.data().path("announcement_code").asText();
+        var bid=send(people[1],UserTypeEnum.EXPERT,HttpMethod.POST,"/expert/job-posts/"+code+"/bids",Map.of("bid_amount",1000),null);
+        assertThat(bid.status()).as("expert bid: %s",bid.body()).isEqualTo(201);
+        long bidId = jdbc.queryForObject("SELECT id FROM bids WHERE announcement_code=?",Long.class,code);
+        assertThat(send(people[0],UserTypeEnum.CLIENT,HttpMethod.PATCH,"/announcements/"+code+"/close",null,null).status()).isEqualTo(200);
+        assertThat(send(people[0],UserTypeEnum.CLIENT,HttpMethod.PATCH,"/announcements/"+code+"/bids/"+bidId+"/select",
+                Map.of("final_amount",1000),null).status()).isEqualTo(200);
+        var created = send(people[0],UserTypeEnum.CLIENT,HttpMethod.POST,"/announcements/"+code+"/payments",
+                Map.of("bid_id",bidId,"method","CARD"),"journey-order");
+        assertThat(created.status()).as("payment order: %s",created.body()).isEqualTo(201);
+        return new Fixture(people[0],people[1],created.data().path("payment_id").asLong());
+    }
     Reply send(Long user,UserTypeEnum role,HttpMethod method,String route,Object body,String key) throws Exception {
         var headers=new HttpHeaders();headers.setContentType(MediaType.APPLICATION_JSON);
         if(user!=null)headers.setBearerAuth(jwt.generateToken(user,role));if(key!=null)headers.set("Idempotency-Key",key);
@@ -172,6 +205,8 @@ class FinancialWorkflowMySqlIntegrationTest {
 
 
  @Autowired FakeFinancialGateway finance;
+ @Autowired FakeSubscriptionPgClient fakeSubscription;
+ @Autowired com.capdi.backend.domain.subscription.service.SubscriptionService subscriptions;
  @Autowired FinancialReviewService review;
  @Autowired FinancialWorkflowService workflow;
  @Autowired FinancialWorkflowPersistenceService persistenceFinance;
@@ -232,6 +267,71 @@ class FinancialWorkflowMySqlIntegrationTest {
   assertThat(sums).isNotEmpty().allSatisfy(x->assertThat(x).isEqualByComparingTo("0"));
  }
 
+ @Test void adminPaymentAndRefundManagementListsArePagedFilteredAndUseCanonicalRefundRows() throws Exception {
+  var f=order(PaymentMethod.CARD);long attempt=ready(f);
+  assertThat(confirm(f,attempt,"admin-list-paid").status()).isEqualTo(200);
+  long admin=newAdmin();
+  var paymentsPage=send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/payments?paymentId="+f.payment()+
+    "&status=PAID&method=CARD&paidFrom=2026-01-01&paidTo=2026-01-01&page=0&size=1",null,null);
+  assertThat(paymentsPage.status()).isEqualTo(200);
+  assertThat(paymentsPage.data().path("content")).hasSize(1);
+  var item=paymentsPage.data().path("content").get(0);
+  assertThat(item.path("payment_id").asLong()).isEqualTo(f.payment());
+  assertThat(item.path("payment_status").asText()).isEqualTo("PAID");
+  assertThat(item.path("method").asText()).isEqualTo("CARD");
+  assertThat(item.path("client").path("user_id").asLong()).isEqualTo(f.client());
+  assertThat(item.path("client").path("name").asText()).isEqualTo("Synthetic Client");
+  assertThat(item.path("expert").path("user_id").asLong()).isEqualTo(f.expert());
+  assertThat(item.path("expert").path("business_name").asText()).isEqualTo("Synthetic Company");
+  assertThat(item.path("platform_fee_amount").decimalValue()).isEqualByComparingTo("100.00");
+  assertThat(item.path("expert_settlement_amount").decimalValue()).isEqualByComparingTo("900.00");
+  assertThat(item.path("latest_attempt_status").asText()).isEqualTo("SUCCEEDED");
+  var detail=send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/payments/"+f.payment(),null,null);
+  assertThat(detail.status()).isEqualTo(200);
+  assertThat(detail.data().path("payment").path("payment_id").asLong()).isEqualTo(f.payment());
+  assertThat(detail.data().path("attempts")).hasSize(1);
+  assertThat(detail.data().path("attempts").get(0).path("status").asText()).isEqualTo("SUCCEEDED");
+  assertThat(send(f.client(),UserTypeEnum.CLIENT,HttpMethod.GET,"/admin/payments",null,null).status()).isEqualTo(403);
+  assertThat(send(f.client(),UserTypeEnum.CLIENT,HttpMethod.GET,"/admin/payments/"+f.payment(),null,null).status()).isEqualTo(403);
+  assertThat(send(null,null,HttpMethod.GET,"/admin/payments",null,null).status()).isEqualTo(401);
+  assertThat(send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/payments?paymentId=999999999",null,null)
+    .data().path("content")).isEmpty();
+
+  var legacy=send(f.client(),UserTypeEnum.CLIENT,HttpMethod.POST,"/payments/"+f.payment()+"/refund-requests",
+    Map.of("amount",100),"canonical-refund-key");
+  var operational=send(f.client(),UserTypeEnum.CLIENT,HttpMethod.POST,"/payments/"+f.payment()+"/refunds",
+    Map.of("amount",100),"canonical-refund-key");
+  assertThat(legacy.status()).isEqualTo(200);assertThat(operational.status()).isEqualTo(200);
+  long refundId=legacy.data().path("id").asLong();
+  assertThat(operational.data().path("id").asLong()).isEqualTo(refundId);
+  LocalDate refundDay=jdbc.queryForObject("SELECT DATE(created_at) FROM payment_refund_requests WHERE id=?",LocalDate.class,refundId);
+  var refundPage=send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/refunds?paymentId="+f.payment()+
+    "&state=POLICY_HOLD&requestedFrom="+refundDay+"&requestedTo="+refundDay+"&page=0&size=10",null,null);
+  assertThat(refundPage.status()).isEqualTo(200);
+  assertThat(refundPage.data().path("totalElements").asLong()).isEqualTo(1);
+  var refundItem=refundPage.data().path("content").get(0);
+  assertThat(refundItem.path("refund_id").asLong()).isEqualTo(refundId);
+  assertThat(refundItem.path("requested_amount").decimalValue()).isEqualByComparingTo("100");
+  assertThat(refundItem.path("actual_refund_completed").asBoolean()).isFalse();
+  assertThat(refundItem.path("reason_availability").asText()).isEqualTo("NOT_STORED_BY_CURRENT_SCHEMA");
+  assertThat(refundPage.data().path("content")).hasSize(1);
+  assertThat(send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/refunds?paymentId=999999999",null,null)
+    .data().path("content")).isEmpty();
+  assertThat(send(f.client(),UserTypeEnum.CLIENT,HttpMethod.GET,"/admin/refunds",null,null).status()).isEqualTo(403);
+ }
+
+ @Test void adminRefundDetailShowsApprovalAndOperationSeparatelyWithoutClaimingRefundCompletion() throws Exception {
+  var r=financialFixture();long operation=refund(r,100,"admin-refund-detail");
+  var detail=send(r.admin(),UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/refunds/"+
+    jdbc.queryForObject("SELECT refund_request_id FROM financial_operations WHERE id=?",Long.class,operation),null,null);
+  assertThat(detail.status()).isEqualTo(200);
+  assertThat(detail.data().path("refund").path("external_operation").path("operation_id").asLong()).isEqualTo(operation);
+  assertThat(detail.data().path("refund").path("external_operation").path("state").asText()).isEqualTo("READY");
+  assertThat(detail.data().path("refund").path("latest_admin_decision").path("decision").asText()).isEqualTo("APPROVED");
+  assertThat(detail.data().path("refund").path("actual_refund_completed").asBoolean()).isFalse();
+  assertThat(finance.submits).hasValue(0);
+ }
+
  @Test void fullAndPartialRefundsAdjustOnlyOnConfirmedEvidenceAndCannotExceedGross() throws Exception {
   var r=financialFixture();long op=refund(r,300,"partial");
   finance.submitFunction=c->finance.evidence(c,FinancialGateway.State.PENDING);
@@ -239,6 +339,11 @@ class FinancialWorkflowMySqlIntegrationTest {
   assertThat(balance(r).path("refunded").decimalValue()).isEqualByComparingTo("0");
   assertThat(lookup(r.admin(),op).data().path("state").asText()).isEqualTo("SUCCEEDED");
   assertThat(balance(r).path("refunded").decimalValue()).isEqualByComparingTo("300");
+  assertThat(balance(r).path("held").asBoolean()).isTrue();
+  var blockedApproval=send(r.admin(),UserTypeEnum.ADMIN,HttpMethod.POST,"/admin/payments/"+r.fixture().payment()+"/payout-approvals",
+   Map.of("decision","APPROVED","expected_balance_version",balance(r).path("version").asLong(),"account_id",r.account(),
+    "expected_account_revision",1,"amount",630,"reason_code","REFUND_POLICY_HOLD"),null);
+  assertThat(blockedApproval.status()).isEqualTo(409);
   finance.submitFunction=c->finance.evidence(c,FinancialGateway.State.SUCCEEDED);
   long rest=refund(r,700,"remaining");execute(r.admin(),rest);
   assertThat(balance(r).path("net").decimalValue()).isEqualByComparingTo("0");
@@ -334,6 +439,11 @@ class FinancialWorkflowMySqlIntegrationTest {
  }
  long party(Ready r,String role,Long subject) throws Exception {
   Map<String,Object> body=new HashMap<>(Map.of("role",role,"brn","1234567891","name","Synthetic Party","representativeName","Synthetic Person","email","synthetic@example.test"));
+  if(subject!=null)body.put("subject_user_id",subject);
+  return id(send(r.admin(),UserTypeEnum.ADMIN,HttpMethod.POST,"/admin/billing-party-snapshots",body,null));
+ }
+ long party(Ready r,String role,Long subject,String brn,String name) throws Exception {
+  Map<String,Object> body=new HashMap<>(Map.of("role",role,"brn",brn,"name",name,"representativeName",name+" Representative","email","synthetic@example.test"));
   if(subject!=null)body.put("subject_user_id",subject);
   return id(send(r.admin(),UserTypeEnum.ADMIN,HttpMethod.POST,"/admin/billing-party-snapshots",body,null));
  }
@@ -452,6 +562,16 @@ class FinancialWorkflowMySqlIntegrationTest {
   var balance=send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/payments/"+f.payment()+"/settlement",null,null).data();
   assertThat(balance.path("platform").decimalValue()).isEqualByComparingTo("100.00");
   assertThat(balance.path("expert").decimalValue()).isEqualByComparingTo("900.00");
+  long draftId=balance.path("settlement_draft_id").asLong();
+  assertThat(draftId).isPositive();
+  assertThat(balance.path("settlement_draft_state").asText()).isEqualTo("POLICY_HOLD");
+  assertThat(balance.path("fee_policy_version").asText()).isEqualTo("BASE_ALLOCATION_10_90_V1");
+  assertThat(balance.path("platform_amount_snapshot").decimalValue()).isEqualByComparingTo("100.00");
+  assertThat(balance.path("expert_amount_snapshot").decimalValue()).isEqualByComparingTo("900.00");
+  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM payment_settlement_drafts WHERE payment_id=?",Integer.class,f.payment())).isEqualTo(1);
+  assertThat(send(admin,UserTypeEnum.ADMIN,HttpMethod.POST,path,null,null).status()).isEqualTo(200);
+  assertThat(send(admin,UserTypeEnum.ADMIN,HttpMethod.POST,"/admin/payments/"+f.payment()+"/settlement-drafts",null,null).data().path("id").asLong()).isEqualTo(draftId);
+  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM payment_settlement_drafts WHERE payment_id=?",Integer.class,f.payment())).isEqualTo(1);
  }
 
  @Test void repeatedIdenticalPayoutApprovalReusesTheSameApproval() throws Exception {
@@ -723,6 +843,51 @@ class FinancialWorkflowMySqlIntegrationTest {
   assertThat(original.data().path("total").decimalValue()).isEqualByComparingTo("100");assertThat(original.data().path("nts_state").asText()).isEqualTo("NOT_SENT");
   assertThat(finance.submits).hasValue(0);assertThat(finance.lookups).hasValue(0);
  }
+ @Test void adminTaxDocumentSearchFiltersEncryptedPartySnapshotsAndPaginates() throws Exception {
+  var r=financialFixture();
+  long platform=party(r,"PLATFORM",null,"1111111119","CAPDI Platform Entity");
+  long expert=party(r,"EXPERT",r.fixture().expert(),"2222222227","Distinct Consulting Expert");
+  long client=party(r,"CLIENT",r.fixture().client(),"3333333336","Distinct Client Entity");
+  String path="/admin/payments/"+r.fixture().payment()+"/tax-documents";
+  var platformBody=Map.of("kind","PLATFORM_TO_EXPERT","supplier_snapshot_id",platform,"recipient_snapshot_id",expert,
+   "taxation","TAXABLE","write_date","2026-01-05","supply",90,"vat",10,"total",100,
+   "items",List.of(Map.of("item_code","PLATFORM_SERVICE","supply",90,"vat",10)));
+  var expertBody=Map.of("kind","EXPERT_TO_CLIENT","supplier_snapshot_id",expert,"recipient_snapshot_id",client,
+   "taxation","TAXABLE","write_date","2026-01-06","supply",900,"vat",100,"total",1000,
+   "items",List.of(Map.of("item_code","DIAGNOSTIC_SERVICE","supply",900,"vat",100)));
+  long platformDoc=id(send(r.admin(),UserTypeEnum.ADMIN,HttpMethod.POST,path,platformBody,"admin-list-platform"));
+  long expertDoc=id(send(r.admin(),UserTypeEnum.ADMIN,HttpMethod.POST,path,expertBody,"admin-list-expert"));
+
+  var all=send(r.admin(),UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/tax-documents?paymentId="+r.fixture().payment()+"&page=0&size=1",null,null);
+  assertThat(all.status()).isEqualTo(200);assertThat(all.data().path("totalElements").asLong()).isEqualTo(2);
+  assertThat(all.data().path("content").get(0).path("supplier").path("name").asText()).as("admin tax party projection: %s",all.body()).isNotBlank();
+  assertThat(all.data().path("content")).hasSize(1);
+  var pageTwo=send(r.admin(),UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/tax-documents?paymentId="+r.fixture().payment()+"&page=1&size=1",null,null);
+  assertThat(pageTwo.data().path("totalElements").asLong()).isEqualTo(2);assertThat(pageTwo.data().path("content")).hasSize(1);
+
+  var byKind=send(r.admin(),UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/tax-documents?kind=PLATFORM_TO_EXPERT&state=POLICY_HOLD&paymentId="+r.fixture().payment()+"&writeDateFrom=2026-01-05&writeDateTo=2026-01-05",null,null);
+  assertThat(byKind.data().path("totalElements").asLong()).isEqualTo(1);
+  assertThat(byKind.data().path("content").get(0).path("tax_document_id").asLong()).isEqualTo(platformDoc);
+
+  var byName=send(r.admin(),UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/tax-documents?businessQuery=Consulting&paymentId="+r.fixture().payment(),null,null);
+  assertThat(byName.data().path("totalElements").asLong()).as("encrypted business-name search response: %s",byName.body()).isEqualTo(2);
+  var platformItem=byName.data().path("content").findValues("tax_document_id").stream().mapToLong(JsonNode::asLong).anyMatch(x->x==platformDoc);
+  assertThat(platformItem).isTrue();
+  var byBrn=send(r.admin(),UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/tax-documents?businessQuery=111-111-1119&paymentId="+r.fixture().payment(),null,null);
+  assertThat(byBrn.data().path("totalElements").asLong()).isEqualTo(1);
+  var mapped=byBrn.data().path("content").get(0);
+  assertThat(mapped.path("tax_document_id").asLong()).isEqualTo(platformDoc);
+  assertThat(mapped.path("supplier").path("name").asText()).isEqualTo("CAPDI Platform Entity");
+  assertThat(mapped.path("recipient").path("name").asText()).isEqualTo("Distinct Consulting Expert");
+  assertThat(mapped.path("supplier").path("business_registration_number").asText()).isEqualTo("1111111119");
+  assertThat(mapped.path("recipient").path("business_registration_number").asText()).isEqualTo("2222222227");
+  assertThat(mapped.path("issuance_executable").asBoolean()).isFalse();
+  var empty=send(r.admin(),UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/tax-documents?businessQuery=NoSuchSyntheticParty&paymentId="+r.fixture().payment(),null,null);
+  assertThat(empty.status()).isEqualTo(200);assertThat(empty.data().path("totalElements").asLong()).isZero();assertThat(empty.data().path("content")).isEmpty();
+  assertThat(send(r.fixture().expert(),UserTypeEnum.EXPERT,HttpMethod.GET,"/admin/tax-documents",null,null).status()).isEqualTo(403);
+  assertThat(send(null,null,HttpMethod.GET,"/admin/tax-documents",null,null).status()).isEqualTo(401);
+  assertThat(send(r.admin(),UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/tax-documents?page=0&size=101",null,null).status()).isEqualTo(400);
+ }
  @Test void internalTaxDraftRejectsInvalidTotalsAndExpertAccess() throws Exception {
   var r=financialFixture();long supplier=party(r,"PLATFORM",null),recipient=party(r,"EXPERT",r.fixture().expert());
   var body=Map.of("kind","PLATFORM_TO_EXPERT","supplier_snapshot_id",supplier,"recipient_snapshot_id",recipient,"taxation","TAXABLE","write_date","2026-01-01","supply",90,"vat",10,"total",101,"items",List.of(Map.of("item_code","SERVICE","supply",90,"vat",10)));
@@ -801,6 +966,12 @@ class FinancialWorkflowMySqlIntegrationTest {
     c.payload().path("amount").decimalValue(),"KRW",false,false,FinancialGateway.NtsState.FAILED);
   var issued=taxExecute(f,execution,true);assertThat(issued.status()).isEqualTo(200);
   assertThat(issued.data().path("state").asText()).isEqualTo("ISSUED");assertThat(issued.data().path("nts_state").asText()).isEqualTo("FAILED");
+  var documentView=send(f.ready().admin(),UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/tax-documents/"+f.document(),null,null);
+  assertThat(documentView.data().path("financial_invoice_id").asLong()).isEqualTo(issued.data().path("invoice_id").asLong());
+  assertThat(documentView.data().path("external_document_id").asText()).startsWith("synthetic-tax-");
+  assertThat(documentView.data().path("failure_code").isNull()).isTrue();
+  assertThat(documentView.data().path("legally_issued").asBoolean()).isFalse();
+  assertThat(documentView.data().path("taxation").asText()).isEqualTo("TAXABLE");
   assertThat(issued.data().path("test_issuance").asBoolean()).isTrue();assertThat(issued.data().path("legally_issued").asBoolean()).isFalse();
   finance.lookupFunction=c->new FinancialGateway.Evidence(c.reference(),"synthetic-tax-"+c.reference(),FinancialGateway.State.SUCCEEDED,
     c.payload().path("amount").decimalValue(),"KRW",false,false,FinancialGateway.NtsState.SUCCEEDED);
@@ -811,6 +982,21 @@ class FinancialWorkflowMySqlIntegrationTest {
   var events=send(f.ready().admin(),UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/tax-document-executions/"+execution+"/events",null,null);
   assertThat(events.status()).isEqualTo(200);assertThat(events.data().size()).isGreaterThanOrEqualTo(1);
   assertThat(events.data().toString()).doesNotContain("supplierJson","1234567891","lease","snapshot_hash");
+ }
+ @Test void productionIssuanceEvidenceIsIndependentFromNtsDeliveryState() throws Exception {
+  var f=taxFlow();
+  // The fake provider identity is synthetic; this exercises response mapping only.
+  finance.providerIdentity=new FinancialGateway.Identity("SYNTHETIC_PRODUCTION","synthetic-merchant","synthetic-store","PRODUCTION");
+  long execution=id(taxPrepare(f,"production-issued-nts-failed"));
+  finance.submitFunction=c->new FinancialGateway.Evidence(c.reference(),"synthetic-production-tax-"+c.reference(),
+    FinancialGateway.State.SUCCEEDED,c.payload().path("amount").decimalValue(),"KRW",false,false,FinancialGateway.NtsState.FAILED);
+
+  var observed=taxExecute(f,execution,false);
+  assertThat(observed.data().path("state").asText()).isEqualTo("ISSUED");
+  assertThat(observed.data().path("nts_state").asText()).isEqualTo("FAILED");
+  assertThat(observed.data().path("legally_issued").asBoolean()).isTrue();
+  assertThat(send(f.ready().admin(),UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/tax-documents/"+f.document(),null,null)
+    .data().path("legally_issued").asBoolean()).isTrue();
  }
  @Test void canonicalInvoiceCannotBeIssuedByBothOldAndNewApis() throws Exception {
   var f=taxFlow();var first=taxPrepare(f,"canonical");long execution=id(first);
@@ -946,5 +1132,145 @@ class FinancialWorkflowMySqlIntegrationTest {
   assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM subscription_payments WHERE expert_user_id=?",Integer.class,r.fixture().expert())).isZero();
   assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM payment_attempts WHERE payment_id=?",Integer.class,r.fixture().payment())).isEqualTo(1);
   journalBalanced(r);assertThat(finance.submits).hasValue(0);
+ }
+
+ @Test void financialUserJourneyConnectsAnnouncementPaymentSettlementTaxRefundAndDisabledPayout() throws Exception {
+  // Real HTTP controllers + isolated MySQL; every external boundary is a test Fake.
+  Fixture f=userJourneyOrder();
+  long attempt=ready(f);
+  assertThat(confirm(f,attempt,"user-journey-paid").status()).isEqualTo(200);
+  assertThat(jdbc.queryForObject("SELECT status FROM payments WHERE id=?",String.class,f.payment())).isEqualTo("PAID");
+  assertThat(jdbc.queryForObject("SELECT status FROM payment_attempts WHERE id=?",String.class,attempt)).isEqualTo("SUCCEEDED");
+
+  long admin=newAdmin();
+  var adminList=send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/payments?paymentId="+f.payment()+"&page=0&size=10",null,null);
+  assertThat(adminList.status()).isEqualTo(200);
+  assertThat(adminList.data().path("content").findValues("payment_id")).anySatisfy(n->assertThat(n.asLong()).isEqualTo(f.payment()));
+  assertThat(send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/payments/"+f.payment(),null,null).status()).isEqualTo(200);
+
+  // Complete the service milestone and create the canonical 10:90 balance.
+  completeService(f);
+  assertThat(send(admin,UserTypeEnum.ADMIN,HttpMethod.POST,"/admin/payments/"+f.payment()+"/settlements",null,null).status()).isEqualTo(200);
+  JsonNode settlement=send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/payments/"+f.payment()+"/settlement",null,null).data();
+  assertThat(settlement.path("platform").decimalValue()).isEqualByComparingTo("100");
+  assertThat(settlement.path("expert").decimalValue()).isEqualByComparingTo("900");
+  assertThat(send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/settlements?page=0&size=10",null,null).status()).isEqualTo(200);
+
+  // Synthetic identity and partner enrollment are required by the existing payout approval rules.
+  Long businessInfoId=new TransactionTemplate(manager).execute(tx->{
+   var profile=profiles.findByUserId(f.expert()).orElseThrow();
+   var file=expertFiles.saveAndFlush(ExpertFile.builder().expertProfile(profile).originalName("synthetic.pdf").storedName("synthetic.pdf")
+     .filePath(uploads.resolve(UUID.randomUUID()+".pdf").toString()).fileSize(10L).mimeType(MimeTypeEnum.PDF).fileType(FileTypeEnum.BUSINESS_REGISTRATION).build());
+   file.startOcr("synthetic",LocalDateTime.now());file.finishOcr("synthetic",OcrStatusEnum.SUCCEEDED,null);
+   var info=businessInfos.saveAndFlush(BusinessRegistrationInfo.create(profile,file,"1234567891","Synthetic Person","Synthetic Company"));
+   info.markConfirmed(file.getId(),file.getOcrRevision());return info.getId();
+  });
+  var seller=send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.PUT,"/expert/me/seller-draft",Map.of("business_registration_info_id",businessInfoId),null);
+  long sellerId=id(seller),settlementAccount=account(f);
+  long partnerOperation=id(send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.POST,"/expert/me/partner-enrollments",
+    Map.of("account_id",settlementAccount,"expected_seller_version",seller.data().path("version").asLong()),"journey-partner"));
+  assertThat(execute(admin,partnerOperation).data().path("state").asText()).isEqualTo("SUCCEEDED");
+  finance.reset();
+  Ready ready=new Ready(f,admin,sellerId,settlementAccount);
+
+  finance.enabled=false;
+  long payoutApproval=payoutApproval(ready,900);
+  var payoutView=send(admin,UserTypeEnum.ADMIN,HttpMethod.POST,"/admin/payments/"+f.payment()+"/payouts",
+    Map.of("approval_id",payoutApproval),"journey-payout");
+  assertThat(payoutView.status()).isEqualTo(200);
+  assertThat(payoutView.data().path("execution_state").asText()).isEqualTo("PENDING_EXTERNAL_PROVIDER");
+  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM financial_operations WHERE kind='PAYOUT' AND payment_id=?",Integer.class,f.payment())).isZero();
+  assertThat(finance.submits).hasValue(0);
+
+  // Internal tax snapshots are synthetic test inputs; no legal VAT policy is asserted here.
+  finance.enabled=true;taxAuthorized.set(true);internalProfile(ready,0);
+  long expertSnapshot=party(ready,"EXPERT",f.expert(),"1234567891","Synthetic Expert Entity");
+  long clientSnapshot=party(ready,"CLIENT",f.client(),"3333333336","Synthetic Client Entity");
+  long platformSnapshot=party(ready,"PLATFORM",null,"1234567891","Synthetic Platform Entity");
+  String taxPath="/admin/payments/"+f.payment()+"/tax-documents";
+  List<Long> documents=new ArrayList<>();
+  Map<String,Object> expertInvoice=Map.of("kind","EXPERT_TO_CLIENT","supplier_snapshot_id",expertSnapshot,"recipient_snapshot_id",clientSnapshot,
+    "taxation","TAXABLE","write_date","2026-01-01","supply",900,"vat",100,"total",1000,
+    "items",List.of(Map.of("item_code","DIAGNOSTIC_SERVICE","supply",900,"vat",100)));
+  Map<String,Object> platformInvoice=Map.of("kind","PLATFORM_TO_EXPERT","supplier_snapshot_id",platformSnapshot,"recipient_snapshot_id",expertSnapshot,
+    "taxation","TAXABLE","write_date","2026-01-01","supply",90,"vat",10,"total",100,
+    "items",List.of(Map.of("item_code","PLATFORM_SERVICE","supply",90,"vat",10)));
+  for (var docBody:List.of(expertInvoice,platformInvoice)) {
+   long doc=id(send(admin,UserTypeEnum.ADMIN,HttpMethod.POST,taxPath,docBody,"journey-tax-"+documents.size()));documents.add(doc);
+   assertThat(send(admin,UserTypeEnum.ADMIN,HttpMethod.POST,"/admin/tax-documents/"+doc+"/reviews",
+     Map.of("approve",true,"expected_version",0,"reason_code","SYNTHETIC_REVIEW"),null).status()).isEqualTo(200);
+   long execution=id(send(admin,UserTypeEnum.ADMIN,HttpMethod.POST,"/admin/tax-documents/"+doc+"/execution-requests",
+     Map.of("expected_version",1),"journey-issue-"+doc));
+   var issued=send(admin,UserTypeEnum.ADMIN,HttpMethod.POST,"/admin/tax-document-executions/"+execution+"/executions",null,null);
+   assertThat(issued.status()).isEqualTo(200);
+   assertThat(issued.data().path("state").asText()).isEqualTo("ISSUED");
+   assertThat(issued.data().path("nts_state").asText()).isEqualTo("SUCCEEDED");
+   assertThat(issued.data().path("legally_issued").asBoolean()).isFalse(); // test fake is not legal issuance
+   var documentView=send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/tax-documents/"+doc,null,null);
+   assertThat(documentView.data().path("state").asText()).isEqualTo("APPROVED");
+   assertThat(documentView.data().path("legally_issued").asBoolean()).isFalse();
+  }
+  assertThat(send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/tax-documents?paymentId="+f.payment()+"&page=0&size=10",null,null)
+    .data().path("totalElements").asInt()).isEqualTo(2);
+
+  // A verified fake refund changes the balance to held; the stale payout approval cannot be reused.
+  long refundOperation=refund(ready,100,"journey-refund");
+  assertThat(execute(admin,refundOperation).data().path("state").asText()).isEqualTo("SUCCEEDED");
+  assertThat(balance(ready).path("held").asBoolean()).isTrue();
+  assertThat(balance(ready).path("refunded").decimalValue()).isEqualByComparingTo("100");
+  var stalePayout=send(admin,UserTypeEnum.ADMIN,HttpMethod.POST,"/admin/payments/"+f.payment()+"/payouts",
+    Map.of("approval_id",payoutApproval),"stale-after-refund");
+  assertThat(stalePayout.status()).isIn(400,409,503);
+  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM financial_operations WHERE kind='PAYOUT' AND payment_id=?",Integer.class,f.payment()))
+    .isLessThanOrEqualTo(1);
+  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM financial_operations WHERE kind='TAX_INVOICE' AND payment_id=?",Integer.class,f.payment())).isEqualTo(2);
+  assertThat(finance.submits).hasValue(3); // two synthetic invoice submissions and one synthetic refund only
+  assertThat(fake.confirms).hasValue(1);
+
+  // First charge, consent, due renewal, lookup-only UNKNOWN recovery, and cancellation.
+  int planVersion=jdbc.queryForObject("SELECT COALESCE(MAX(plan_version),0)+1 FROM subscription_plans WHERE grade='PREMIUM'",Integer.class);
+  jdbc.update("INSERT INTO subscription_plans(grade,plan_version,amount,currency,period_months,is_active,created_at) VALUES('PREMIUM',?,24000,'KRW',1,TRUE,NOW())",planVersion);
+  long planId=jdbc.queryForObject("SELECT id FROM subscription_plans WHERE grade='PREMIUM' AND plan_version=?",Long.class,planVersion);
+  var registration=send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.POST,"/expert/me/subscription-registration",Map.of("plan_id",planId),null);
+  assertThat(registration.status()).as("subscription registration: %s",registration.body()).isEqualTo(200);
+  String registrationId=registration.data().path("registration_id").asText();
+  var firstCycle=send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.POST,"/expert/me/subscriptions",
+    Map.of("plan_id",planId,"registration_id",registrationId,"registration_token","synthetic-token"),"subscription-first-cycle");
+  assertThat(firstCycle.status()).as("subscription first cycle: %s",firstCycle.body()).isEqualTo(201);assertThat(firstCycle.data().path("status").asText()).isEqualTo("PAID");
+  var consent=send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.PUT,"/expert/me/subscription/auto-renew",
+    Map.of("enabled",true,"consented",true,"consent_version","synthetic-consent-v1"),null);
+  assertThat(consent.status()).isEqualTo(200);assertThat(consent.data().path("auto_renew").asBoolean()).isTrue();
+  long subscriptionId=consent.data().path("subscription_id").asLong();
+  jdbc.update("UPDATE expert_subscriptions SET next_billing_at=DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 DAY) WHERE id=?",subscriptionId);
+  fakeSubscription.nextChargeOutcome=com.capdi.backend.domain.subscription.gateway.SubscriptionPgClient.Outcome.UNKNOWN;
+  fakeSubscription.lookupOutcome=com.capdi.backend.domain.subscription.gateway.SubscriptionPgClient.Outcome.SUCCEEDED;
+  assertThat(subscriptions.processDueRenewals(10)).isEqualTo(1);
+  assertThat(jdbc.queryForObject("SELECT status FROM subscription_payments WHERE subscription_id=? AND cycle_number=2",String.class,subscriptionId)).isEqualTo("UNKNOWN");
+  assertThat(subscriptions.processDueRenewals(10)).isEqualTo(1);
+  assertThat(jdbc.queryForObject("SELECT status FROM subscription_payments WHERE subscription_id=? AND cycle_number=2",String.class,subscriptionId))
+    .as("renewal recovery failure code=%s; charge=%s lookup=%s",
+      jdbc.queryForObject("SELECT failure_code FROM subscription_payments WHERE subscription_id=? AND cycle_number=2",String.class,subscriptionId),
+      fakeSubscription.chargeRequests.get(),fakeSubscription.lookups.get()).isEqualTo("PAID");
+  assertThat(fakeSubscription.chargeRequests).hasValue(2);assertThat(fakeSubscription.lookups).hasValue(1);
+  assertThat(send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.GET,"/expert/me/subscription",null,null).data().path("period_end").asText()).isNotBlank();
+  assertThat(send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.PUT,"/expert/me/subscription/auto-renew",Map.of("enabled",false),null)
+    .data().path("auto_renew").asBoolean()).isFalse();
+  jdbc.update("UPDATE expert_subscriptions SET next_billing_at=DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 DAY) WHERE id=?",subscriptionId);
+  assertThat(subscriptions.processDueRenewals(10)).isZero();assertThat(fakeSubscription.chargeRequests).hasValue(2);
+ }
+
+ static final class FakeSubscriptionPgClient implements com.capdi.backend.domain.subscription.gateway.SubscriptionPgClient {
+  final java.util.concurrent.atomic.AtomicInteger chargeRequests=new java.util.concurrent.atomic.AtomicInteger(),lookups=new java.util.concurrent.atomic.AtomicInteger();
+  volatile Outcome nextChargeOutcome=Outcome.SUCCEEDED,lookupOutcome=Outcome.SUCCEEDED;
+  public String provider(){return "SYNTHETIC_SUBSCRIPTION";} public boolean available(){return true;}
+  public Registration register(String token,String customer,String registration){return new Registration(Outcome.SUCCEEDED,customer,"synthetic-billing-key");}
+  public Registration findRegistration(String customer,String registration){return new Registration(Outcome.SUCCEEDED,customer,"synthetic-billing-key");}
+  public Charge charge(String key,String customer,String order,BigDecimal amount,String currency){chargeRequests.incrementAndGet();return result(nextChargeOutcome,customer,order,amount,currency);}
+  public Charge findCharge(String customer,String order){lookups.incrementAndGet();return result(lookupOutcome,customer,order,new BigDecimal("24000"),"KRW");}
+  private Charge result(Outcome outcome,String customer,String order,BigDecimal amount,String currency){
+   return new Charge(outcome,customer,order,outcome==Outcome.SUCCEEDED?"synthetic-subscription-payment-"+order:null,
+     amount,currency,outcome==Outcome.SUCCEEDED?Instant.now():null);
+  }
+  void reset(){chargeRequests.set(0);lookups.set(0);nextChargeOutcome=Outcome.SUCCEEDED;lookupOutcome=Outcome.SUCCEEDED;}
  }
 }

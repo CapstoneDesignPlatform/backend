@@ -5,7 +5,7 @@ import org.springframework.data.repository.query.Param;
 import jakarta.persistence.LockModeType;
 import java.util.Optional;
 import java.util.List;
-public interface PaymentWebhookEventRepository extends JpaRepository<PaymentWebhookEvent,Long> {
+public interface PaymentWebhookEventRepository extends JpaRepository<PaymentWebhookEvent,Long>, JpaSpecificationExecutor<PaymentWebhookEvent> {
     Optional<PaymentWebhookEvent> findByProviderCodeAndProviderAccountIdAndEnvironmentAndEventKeyHash(
             String code,String providerAccountId,PaymentEnvironment env,String hash);
     @Lock(LockModeType.PESSIMISTIC_WRITE) @Query("select e from PaymentWebhookEvent e where e.id=:id")

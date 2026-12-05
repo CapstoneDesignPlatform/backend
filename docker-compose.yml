@@ -7,6 +7,9 @@ services:
     restart: always
     environment:
       SPRING_PROFILES_ACTIVE: prod
+      SPRING_CONFIG_IMPORT: file:/run/secrets/portone/portone-identifiers.local.yml
+      PAYMENT_PORTONE_API_SECRET_FILE: /run/secrets/portone/portone_api_secret
+      PAYMENT_PORTONE_WEBHOOK_SECRET_FILE: /run/secrets/portone/portone_webhook_secret
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/capdi_db?serverTimezone=Asia/Seoul&characterEncoding=UTF-8
       DB_USERNAME: ${DB_USERNAME}
       DB_PASSWORD: ${DB_PASSWORD}
@@ -14,11 +17,21 @@ services:
       KAKAO_CLIENT_ID: ${KAKAO_CLIENT_ID}
       KAKAO_CLIENT_SECRET: ${KAKAO_CLIENT_SECRET}
       KAKAO_REDIRECT_URI: ${KAKAO_REDIRECT_URI}
+      NHN_ALIMTALK_APP_KEY: ${NHN_ALIMTALK_APP_KEY:-${NHN_ALIMTALK_APPKEY:-}}
+      NHN_ALIMTALK_SECRET_KEY: ${NHN_ALIMTALK_SECRET_KEY}
+      NHN_ALIMTALK_SENDER_KEY: ${NHN_ALIMTALK_SENDER_KEY}
+      NHN_ALIMTALK_DAILY_LIMIT: ${NHN_ALIMTALK_DAILY_LIMIT:-500}
       GOOGLE_APPLICATION_CREDENTIALS: /app/secrets/google-vision-key.json
       FILE_STORAGE_UPLOAD_DIR: /app/uploads/files
       TZ: Asia/Seoul
 
     volumes:
+      - type: bind
+        source: ${PORTONE_SECRETS_DIR:-./secrets/portone}
+        target: /run/secrets/portone
+        read_only: true
+        bind:
+          create_host_path: false
       - ./secrets/google-vision-key.json:/app/secrets/google-vision-key.json
       - uploads_data:/app/uploads/files
     ports:

@@ -20,6 +20,11 @@ public class SettlementBalance extends BaseTimeEntity {
     @Version @Column(nullable=false) private long version;
     public static SettlementBalance from(Payment p) {
         if(p.getStatus()!=PaymentStatus.PAID)throw new IllegalArgumentException("Not paid");
+        if(p.getPlatformFeeRate()==null || p.getExpertShareRate()==null
+                || p.getPlatformFeeRate().signum()<0 || p.getExpertShareRate().signum()<0
+                || p.getPlatformFeeRate().compareTo(BigDecimal.ONE)>0 || p.getExpertShareRate().compareTo(BigDecimal.ONE)>0
+                || p.getPlatformFeeRate().add(p.getExpertShareRate()).compareTo(BigDecimal.ONE)!=0)
+            throw new IllegalArgumentException("Invalid allocation snapshot");
         var s=new SettlementBalance();s.paymentId=p.getId();s.gross=p.getAmount();s.platformRate=p.getPlatformFeeRate();
         s.policyVersion=p.getFeePolicyVersion();s.refunded=BigDecimal.ZERO.setScale(2);s.reserved=s.refunded;s.paid=s.refunded;s.recoverable=s.refunded;
         s.held=!s.integralAllocation();return s;
@@ -32,14 +37,16 @@ public class SettlementBalance extends BaseTimeEntity {
     public void refund(BigDecimal amount) {
         positive(amount);if(refunded.add(amount).compareTo(gross)>0)throw new IllegalStateException("Refund limit");
         refunded=refunded.add(amount);recoverable=paid.subtract(expert()).max(BigDecimal.ZERO);
-        held=reserved.signum()>0 || recoverable.signum()>0 || !integralAllocation();
+        // Partial-refund fee allocation is not yet an approved business policy.
+        // Keep the balance blocked for payout until an explicit policy resolution exists.
+        held=true;
     }
     public void reserve(BigDecimal amount) {
         positive(amount);if(held || !integralAllocation() || available().compareTo(amount)<0)throw new IllegalStateException("Payout unavailable");
         reserved=reserved.add(amount);
     }
-    public void paid(BigDecimal amount){positive(amount);if(reserved.compareTo(amount)<0)throw new IllegalStateException("Reservation mismatch");reserved=reserved.subtract(amount);paid=paid.add(amount);recoverable=paid.subtract(expert()).max(BigDecimal.ZERO);held=recoverable.signum()>0 || !integralAllocation() || refunded.signum()>0 && reserved.signum()>0;}
-    public void release(BigDecimal amount){positive(amount);if(reserved.compareTo(amount)<0)throw new IllegalStateException("Reservation mismatch");reserved=reserved.subtract(amount);held=recoverable.signum()>0 || !integralAllocation() || refunded.signum()>0 && reserved.signum()>0;}
+    public void paid(BigDecimal amount){positive(amount);if(reserved.compareTo(amount)<0)throw new IllegalStateException("Reservation mismatch");reserved=reserved.subtract(amount);paid=paid.add(amount);recoverable=paid.subtract(expert()).max(BigDecimal.ZERO);held=recoverable.signum()>0 || !integralAllocation() || refunded.signum()>0;}
+    public void release(BigDecimal amount){positive(amount);if(reserved.compareTo(amount)<0)throw new IllegalStateException("Reservation mismatch");reserved=reserved.subtract(amount);held=recoverable.signum()>0 || !integralAllocation() || refunded.signum()>0;}
     public void hold(){held=true;}
     private void positive(BigDecimal x){if(x==null || x.signum()<=0 || x.stripTrailingZeros().scale()>0)throw new IllegalArgumentException("Whole KRW required");}
     public void review(){reviewSequence++;}

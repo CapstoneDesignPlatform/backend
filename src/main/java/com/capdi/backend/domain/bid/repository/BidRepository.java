@@ -23,6 +23,7 @@ public interface BidRepository extends JpaRepository<Bid, Long> {
     Page<Bid> findByExpertUserIdAndStatus(Long expertUserId, BidStatusEnum status, Pageable pageable);
 
     boolean existsByAnnouncementAndExpertUserId(Announcement announcement, Long expertUserId);
+    boolean existsByAnnouncementAndStatus(Announcement announcement, BidStatusEnum status);
 
     Optional<Bid> findByAnnouncementAndExpertUserId(Announcement announcement, Long expertUserId);
 

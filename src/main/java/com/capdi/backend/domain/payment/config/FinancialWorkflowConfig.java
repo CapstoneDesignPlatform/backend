@@ -33,11 +33,14 @@ public class FinancialWorkflowConfig {
  }
  @Bean @ConditionalOnMissingBean(FinancialGateway.class)
  FinancialGateway financialGateway(Environment e,ObjectMapper mapper) {
+  // Financial writes have their own opt-in and approval switches, but use the same
+  // TEST account, secret-file resolver, timeout and egress proxy as payment verification.
   var settings=new PortOneSettings(e.getProperty("financial.portone.enabled",Boolean.class,false),
    e.getProperty("financial.portone.sandbox-approved",Boolean.class,false),e.getProperty("financial.portone.environment","DISABLED"),
-   e.getProperty("financial.portone.merchant-id"),e.getProperty("financial.portone.store-id"),e.getProperty("financial.portone.channel-key"),
-   e.getProperty("financial.portone.api-secret"),null,java.time.Duration.ofSeconds(10));
-  var proxy=PortOneProxyConfiguration.selector(e,"financial.portone",settings.enabled());
+   e.getProperty("payment.portone.merchant-id"),e.getProperty("payment.portone.store-id"),e.getProperty("payment.portone.channel-key"),
+   PortOneSecretFiles.resolve(e,"api-secret"),null,
+   java.time.Duration.ofMillis(e.getProperty("payment.portone.timeout-ms",Long.class,10000L)));
+  var proxy=PortOneProxyConfiguration.selector(e,"payment.portone",settings.enabled());
   Set<FinancialGateway.Kind> writes=EnumSet.noneOf(FinancialGateway.Kind.class);
   for(var k:FinancialGateway.Kind.values())if(e.getProperty("financial.portone."+k.name().toLowerCase(Locale.ROOT)+"-enabled",Boolean.class,false))writes.add(k);
   return new PortOneFinancialGateway(settings,new PortOneFinancialTransport.Jdk(settings,proxy),mapper,writes);

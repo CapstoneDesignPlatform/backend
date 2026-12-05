@@ -1,25 +1,33 @@
 package com.capdi.backend.domain.admin.service;
 
+import com.capdi.backend.domain.admin.dto.AdminClientResponse;
 import com.capdi.backend.domain.admin.dto.excel.AdminAnnouncementExcelRow;
 import com.capdi.backend.domain.admin.dto.excel.AdminClientExcelRow;
 import com.capdi.backend.domain.admin.dto.excel.AdminExpertExcelRow;
 import com.capdi.backend.domain.announcement.entity.Announcement;
 import com.capdi.backend.domain.announcement.entity.AnnouncementStatusEnum;
+import com.capdi.backend.domain.announcement.repository.AnnouncementRepository;
 import com.capdi.backend.domain.bid.entity.Bid;
 import com.capdi.backend.domain.client.entity.ClientInfo;
 import com.capdi.backend.domain.expert.entity.BusinessRegistrationInfo;
+import com.capdi.backend.domain.expert.entity.ExpertCertificate;
 import com.capdi.backend.domain.expert.entity.ExpertFile;
 import com.capdi.backend.domain.expert.entity.ExpertProfile;
 import com.capdi.backend.domain.expert.entity.VerificationStatusEnum;
-import com.capdi.backend.domain.jobpost.entity.JobPost;
+import com.capdi.backend.domain.expert.repository.ExpertCertificateRepository;
+import com.capdi.backend.domain.expert.repository.ExpertProfileRepository;
+import com.capdi.backend.domain.jobpost.repository.JobPostRepository;
 import com.capdi.backend.domain.user.entity.User;
 import com.capdi.backend.domain.user.entity.UserTypeEnum;
+import com.capdi.backend.domain.user.repository.UserRepository;
 import com.capdi.backend.global.excel.ExcelFileGenerator;
 import com.capdi.backend.global.excel.ExcelFileGenerator.Section;
+import com.capdi.backend.global.exception.CustomException;
+import com.capdi.backend.global.exception.ErrorCode;
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.EntityNotFoundException;
-import jakarta.persistence.TypedQuery;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,13 +35,24 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class AdminExcelService {
 
+    private static final Pageable EXPORT_ORDER = Pageable.unpaged(Sort.by(Sort.Direction.DESC, "createdAt", "id"));
+
     private final EntityManager entityManager;
+    private final AnnouncementRepository announcementRepository;
+    private final ExpertProfileRepository expertProfileRepository;
+    private final ExpertCertificateRepository expertCertificateRepository;
+    private final JobPostRepository jobPostRepository;
+    private final UserRepository userRepository;
+    private final AdminClientService adminClientService;
     private final ExcelFileGenerator excelFileGenerator;
 
     // 의뢰현황 목록 Excel 파일 생성
@@ -60,17 +79,19 @@ public class AdminExcelService {
     // 의뢰 상세 Excel 파일 생성
     public byte[] createAnnouncementDetailExcel(String announcementCode) {
         Announcement announcement = findAnnouncementDetail(announcementCode);
-        JobPost jobPost = findJobPost(announcementCode);
+        JobPostRepository.ExportContent jobPost = jobPostRepository.findLatestExportContent(List.of(announcementCode))
+                .stream().findFirst().orElse(null);
         List<Bid> bids = findBids(announcement);
         ClientInfo clientInfo = announcement.getClientInfo();
 
         List<Section> sections = List.of(
                 new Section("의뢰 기본 정보", keyValueHeaders(), List.of(
                         keyValue("의뢰코드", announcement.getAnnouncementCode()),
-                        keyValue("의뢰명", jobPost == null ? null : jobPost.getTitle()),
+                        keyValue("의뢰명", jobPost == null ? announcement.getDisplayTitle() : jobPost.getTitle()),
                         keyValue("목적", enumName(announcement.getPurpose())),
                         keyValue("업종", enumName(announcement.getIndustry())),
                         keyValue("상태", enumName(announcement.getStatus())),
+                        keyValue("진행 단계", announcement.getProgressStep().getLabel()),
                         keyValue("구분", announcement.getUser() == null ? "비회원" : "회원"),
                         keyValue("등록일", announcement.getCreatedAt()),
                         keyValue("최종 수정일", announcement.getUpdatedAt())
@@ -133,7 +154,8 @@ public class AdminExcelService {
         ExpertProfile expertProfile = findExpertDetail(userId);
         User user = expertProfile.getUser();
         List<BusinessRegistrationInfo> businessInfos = findBusinessInfos(expertProfile.getId());
-        List<Object[]> certificates = findCertificateRows(expertProfile.getId());
+        List<ExpertCertificate> certificates =
+                expertCertificateRepository.findByExpertProfileIdOrderByCreatedAtDescIdDesc(expertProfile.getId());
         List<ExpertFile> files = findExpertFiles(expertProfile.getId());
 
         List<Section> sections = List.of(
@@ -147,6 +169,8 @@ public class AdminExcelService {
                         keyValue("승인상태", enumName(expertProfile.getVerificationStatus())),
                         keyValue("신청일", expertProfile.getCreatedAt()),
                         keyValue("승인일", expertProfile.getVerifiedAt()),
+                        keyValue("심사일", expertProfile.getReviewedAt()),
+                        keyValue("반려 사유", expertProfile.getRejectedReason()),
                         keyValue("자기소개", expertProfile.getPortfolioDescription())
                 )),
                 new Section("사업자등록 정보", List.of("상호", "대표자명", "사업자번호", "파일명", "등록일"),
@@ -179,90 +203,53 @@ public class AdminExcelService {
         return excelFileGenerator.generate("의뢰인관리", headers, rows);
     }
 
+    public byte[] createClientDetailExcel(Long userId) {
+        AdminClientResponse client = adminClientService.getClientDetail(userId);
+        return excelFileGenerator.generate("의뢰인상세", keyValueHeaders(), List.of(
+                keyValue("이름", client.getName()),
+                keyValue("이메일", client.getEmail()),
+                keyValue("연락처", client.getPhone()),
+                keyValue("가입일", client.getCreatedAt()),
+                keyValue("업체명", client.getCompanyName()),
+                keyValue("사업자번호", client.getBusinessNumber()),
+                keyValue("업체 연락처", client.getContact()),
+                keyValue("주소", client.getAddress()),
+                keyValue("웹사이트", client.getWebsite()),
+                keyValue("업체 소개", client.getDescription())
+        ));
+    }
+
     // 의뢰현황 화면에 필요한 의뢰, 의뢰인, 입찰수 정보를 조합한다.
     private List<AdminAnnouncementExcelRow> findAnnouncementRows(AnnouncementStatusEnum status, String keyword) {
-        StringBuilder jpql = new StringBuilder("""
-                select a
-                from Announcement a
-                join fetch a.clientInfo ci
-                left join fetch a.user u
-                where 1 = 1
-                """);
-
-        if (status != null) {
-            jpql.append(" and a.status = :status");
+        List<Announcement> announcements = announcementRepository.findForAdmin(status, keyword, EXPORT_ORDER).getContent();
+        if (announcements.isEmpty()) {
+            return List.of();
         }
-
-        if (hasText(keyword)) {
-            jpql.append("""
-                     and (
-                        lower(a.announcementCode) like :keyword
-                        or lower(ci.companyName) like :keyword
-                        or lower(ci.representativeName) like :keyword
-                     )
-                    """);
-        }
-
-        jpql.append(" order by a.createdAt desc");
-
-        TypedQuery<Announcement> query = entityManager.createQuery(jpql.toString(), Announcement.class);
-        if (status != null) {
-            query.setParameter("status", status);
-        }
-        if (hasText(keyword)) {
-            query.setParameter("keyword", likeKeyword(keyword));
-        }
-
-        return query.getResultList().stream()
-                .map(announcement -> AdminAnnouncementExcelRow.builder()
-                        .announcementCode(announcement.getAnnouncementCode())
-                        .title(findJobPostTitle(announcement.getAnnouncementCode()))
-                        .industry(enumName(announcement.getIndustry()))
-                        .companyName(announcement.getClientInfo().getCompanyName())
-                        .clientName(announcement.getClientInfo().getRepresentativeName())
-                        .clientType(announcement.getUser() == null ? "비회원" : "회원")
-                        .status(enumName(announcement.getStatus()))
-                        .bidCount(countBids(announcement))
-                        .createdAt(announcement.getCreatedAt())
-                        .build())
+        List<String> codes = announcements.stream().map(Announcement::getAnnouncementCode).toList();
+        Map<String, JobPostRepository.ExportContent> jobPosts = jobPostRepository.findLatestExportContent(codes).stream()
+                .collect(Collectors.toMap(JobPostRepository.ExportContent::getAnnouncementCode, Function.identity()));
+        Map<Long, Integer> bidCounts = adminClientService.getBidCounts(announcements);
+        return announcements.stream()
+                .map(announcement -> {
+                    JobPostRepository.ExportContent jobPost = jobPosts.get(announcement.getAnnouncementCode());
+                    return AdminAnnouncementExcelRow.builder()
+                            .announcementCode(announcement.getAnnouncementCode())
+                            .title(jobPost == null ? announcement.getDisplayTitle() : jobPost.getTitle())
+                            .industry(enumName(announcement.getIndustry()))
+                            .companyName(announcement.getClientInfo().getCompanyName())
+                            .clientName(announcement.getClientInfo().getRepresentativeName())
+                            .clientType(announcement.getUser() == null ? "비회원" : "회원")
+                            .status(enumName(announcement.getStatus()))
+                            .bidCount(bidCounts.getOrDefault(announcement.getId(), 0).longValue())
+                            .createdAt(announcement.getCreatedAt())
+                            .build();
+                })
                 .toList();
     }
 
     // 전문가 기본 정보와 승인/서류 제출 상태를 조합한다.
     private List<AdminExpertExcelRow> findExpertRows(VerificationStatusEnum status, String keyword) {
-        StringBuilder jpql = new StringBuilder("""
-                select ep
-                from ExpertProfile ep
-                join fetch ep.user u
-                where 1 = 1
-                """);
-
-        if (status != null) {
-            jpql.append(" and ep.verificationStatus = :status");
-        }
-
-        if (hasText(keyword)) {
-            jpql.append("""
-                     and (
-                        lower(u.name) like :keyword
-                        or lower(u.email) like :keyword
-                        or lower(u.phone) like :keyword
-                        or lower(ep.specialty) like :keyword
-                     )
-                    """);
-        }
-
-        jpql.append(" order by ep.createdAt desc");
-
-        TypedQuery<ExpertProfile> query = entityManager.createQuery(jpql.toString(), ExpertProfile.class);
-        if (status != null) {
-            query.setParameter("status", status);
-        }
-        if (hasText(keyword)) {
-            query.setParameter("keyword", likeKeyword(keyword));
-        }
-
-        return query.getResultList().stream()
+        return expertProfileRepository.findForAdmin(status, keyword, EXPORT_ORDER).stream()
                 .map(expertProfile -> AdminExpertExcelRow.builder()
                         .name(expertProfile.getUser().getName())
                         .email(expertProfile.getUser().getEmail())
@@ -278,7 +265,7 @@ public class AdminExcelService {
 
     // 의뢰인 사용자 정보와 사업자 정보를 조합한다.
     private List<AdminClientExcelRow> findClientRows(String keyword) {
-        List<User> clients = findClientUsers(keyword);
+        List<User> clients = userRepository.findClientsForAdmin(UserTypeEnum.CLIENT, keyword, EXPORT_ORDER).getContent();
 
         return clients.stream()
                 .map(user -> {
@@ -309,7 +296,7 @@ public class AdminExcelService {
                 .getResultList();
 
         if (announcements.isEmpty()) {
-            throw new EntityNotFoundException("Announcement not found: " + announcementCode);
+            throw new CustomException(ErrorCode.ANNOUNCEMENT_NOT_FOUND);
         }
 
         return announcements.get(0);
@@ -326,73 +313,10 @@ public class AdminExcelService {
                 .getResultList();
 
         if (experts.isEmpty()) {
-            throw new EntityNotFoundException("Expert not found: " + userId);
+            throw new CustomException(ErrorCode.EXPERT_PROFILE_NOT_FOUND);
         }
 
         return experts.get(0);
-    }
-
-    // 의뢰인 목록 조회 조건에 맞는 CLIENT 사용자만 조회한다.
-    private List<User> findClientUsers(String keyword) {
-        StringBuilder jpql = new StringBuilder("""
-                select distinct u
-                from User u
-                left join ClientInfo ci on ci.user = u
-                where u.userType = :userType
-                """);
-
-        if (hasText(keyword)) {
-            jpql.append("""
-                     and (
-                        lower(u.name) like :keyword
-                        or lower(u.email) like :keyword
-                        or lower(u.phone) like :keyword
-                        or lower(ci.companyName) like :keyword
-                        or lower(ci.businessNumber) like :keyword
-                     )
-                    """);
-        }
-
-        jpql.append(" order by u.createdAt desc");
-
-        TypedQuery<User> query = entityManager.createQuery(jpql.toString(), User.class);
-        query.setParameter("userType", UserTypeEnum.CLIENT);
-        if (hasText(keyword)) {
-            query.setParameter("keyword", likeKeyword(keyword));
-        }
-
-        return query.getResultList();
-    }
-
-    // 의뢰코드에 연결된 공고명을 조회한다.
-    private String findJobPostTitle(String announcementCode) {
-        JobPost jobPost = findJobPost(announcementCode);
-        return jobPost == null ? null : jobPost.getTitle();
-    }
-
-    private JobPost findJobPost(String announcementCode) {
-        List<JobPost> jobPosts = entityManager.createQuery("""
-                        select jp
-                        from JobPost jp
-                        where jp.announcement.announcementCode = :announcementCode
-                        order by jp.id desc
-                        """, JobPost.class)
-                .setParameter("announcementCode", announcementCode)
-                .setMaxResults(1)
-                .getResultList();
-
-        return jobPosts.isEmpty() ? null : jobPosts.get(0);
-    }
-
-    // 의뢰별 입찰 수를 계산한다.
-    private long countBids(Announcement announcement) {
-        return entityManager.createQuery("""
-                        select count(b)
-                        from Bid b
-                        where b.announcement = :announcement
-                        """, Long.class)
-                .setParameter("announcement", announcement)
-                .getSingleResult();
     }
 
     private List<Bid> findBids(Announcement announcement) {
@@ -426,25 +350,6 @@ public class AdminExcelService {
                 .getSingleResult();
 
         return certificateCount > 0 || businessInfoCount > 0;
-    }
-
-    // 현재 DB에는 expiry_date 컬럼이 없어 ExpertCertificate 엔티티 대신 필요한 컬럼만 조회한다.
-    private List<Object[]> findCertificateRows(Long expertProfileId) {
-        return entityManager.createNativeQuery("""
-                        select
-                            ec.owner_name,
-                            ec.certificate_name,
-                            ec.certificate_number,
-                            ec.issue_date,
-                            ec.expired_at,
-                            f.original_name
-                        from expert_certificates ec
-                        left join files f on f.id = ec.file_id
-                        where ec.expert_profile_id = :expertProfileId
-                        order by ec.created_at desc
-                        """)
-                .setParameter("expertProfileId", expertProfileId)
-                .getResultList();
     }
 
     private List<BusinessRegistrationInfo> findBusinessInfos(Long expertProfileId) {
@@ -509,15 +414,15 @@ public class AdminExcelService {
                 .toList();
     }
 
-    private List<List<Object>> certificateRows(List<Object[]> certificates) {
+    private List<List<Object>> certificateRows(List<ExpertCertificate> certificates) {
         return certificates.stream()
                 .map(certificate -> excelRow(
-                        certificate[0],
-                        certificate[1],
-                        certificate[2],
-                        certificate[3],
-                        certificate[4],
-                        certificate[5]
+                        certificate.getOwnerName(),
+                        certificate.getCertificateName(),
+                        certificate.getCertificateNumber(),
+                        certificate.getIssueDate(),
+                        certificate.getExpiryDate() == null ? certificate.getExpiredAt() : certificate.getExpiryDate(),
+                        certificate.getFile().getOriginalName()
                 ))
                 .toList();
     }
@@ -571,14 +476,6 @@ public class AdminExcelService {
 
     private String enumName(Enum<?> value) {
         return value == null ? null : value.name();
-    }
-
-    private boolean hasText(String value) {
-        return value != null && !value.isBlank();
-    }
-
-    private String likeKeyword(String keyword) {
-        return "%" + keyword.toLowerCase() + "%";
     }
 
     private List<Object> excelRow(Object... values) {

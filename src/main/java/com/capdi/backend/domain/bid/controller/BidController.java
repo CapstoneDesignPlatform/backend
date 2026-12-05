@@ -11,6 +11,8 @@ import com.capdi.backend.domain.bid.service.SelectionCancellationService;
 import com.capdi.backend.domain.bid.dto.SelectionCancelRequest;
 import com.capdi.backend.domain.bid.dto.SelectionCancelResponse;
 import com.capdi.backend.global.jwt.CustomUserDetails;
+import com.capdi.backend.global.jwt.JwtUtil;
+import org.springframework.web.bind.annotation.RequestHeader;
 import com.capdi.backend.global.response.ApiResponse;
 import com.capdi.backend.global.response.PageResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -34,6 +36,7 @@ public class BidController {
 
     private final BidService bidService;
     private final SelectionCancellationService cancellationService;
+    private final JwtUtil jwtUtil;
 
     @PatchMapping("/announcements/{announcementCode}/bids/{bidId}/cancel-selection")
     @PreAuthorize("hasRole('CLIENT')")
@@ -50,9 +53,10 @@ public class BidController {
     @Operation(summary = "비회원 전문가 선정 취소")
     public ResponseEntity<ApiResponse<SelectionCancelResponse>> cancelGuestSelection(
             @PathVariable String announcementCode, @PathVariable Long bidId,
-            @RequestBody @Valid SelectionCancelRequest request) {
+            @RequestBody @Valid SelectionCancelRequest request,
+            @RequestHeader(value = "X-Phone-Token", required = false) String phoneToken) {
         return ResponseEntity.ok(ApiResponse.ok("전문가 선정이 취소되었습니다.",
-                cancellationService.cancelGuest(announcementCode,bidId,request)));
+                cancellationService.cancelGuest(announcementCode,bidId,request,jwtUtil.getVerifiedPhone(phoneToken))));
     }
 
     @GetMapping("/expert/me/bids")
@@ -86,8 +90,9 @@ public class BidController {
     public ResponseEntity<ApiResponse<ExpertSelectResponse>> selectGuestExpert(
             @PathVariable String announcementCode,
             @PathVariable Long bidId,
-            @RequestBody @Valid ExpertSelectRequest request) {
-        ExpertSelectResponse response = bidService.selectGuestExpert(announcementCode, bidId, request);
+            @RequestBody @Valid ExpertSelectRequest request,
+            @RequestHeader(value = "X-Phone-Token", required = false) String phoneToken) {
+        ExpertSelectResponse response = bidService.selectGuestExpert(announcementCode, bidId, request, jwtUtil.getVerifiedPhone(phoneToken));
         return ResponseEntity.ok(ApiResponse.ok("전문가가 선택되었습니다.", response));
     }
 

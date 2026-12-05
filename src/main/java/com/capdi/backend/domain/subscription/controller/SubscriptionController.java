@@ -46,6 +46,13 @@ public class SubscriptionController {
         return ApiResponse.ok(service.current(user.getUserId()));
     }
 
+    @PutMapping("/expert/me/subscription/auto-renew")
+    @PreAuthorize("hasRole('EXPERT')")
+    public ApiResponse<CurrentResponse> autoRenew(@AuthenticationPrincipal CustomUserDetails user,
+                                                  @Valid @RequestBody AutoRenewRequest request) {
+        return ApiResponse.ok(service.setAutoRenew(user.getUserId(), request));
+    }
+
     @GetMapping("/expert/me/subscription/payments")
     @PreAuthorize("hasRole('EXPERT')")
     public ApiResponse<List<PaymentResponse>> payments(@AuthenticationPrincipal CustomUserDetails user,

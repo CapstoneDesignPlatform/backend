@@ -4,7 +4,6 @@ import com.capdi.backend.domain.admin.dto.AdminExpertBusinessInfoResponse;
 import com.capdi.backend.domain.admin.dto.AdminExpertCertificateResponse;
 import com.capdi.backend.domain.admin.dto.AdminExpertDetailResponse;
 import com.capdi.backend.domain.admin.dto.AdminExpertSummaryResponse;
-import com.capdi.backend.domain.admin.dto.AdminExpertVerificationStatusRequest;
 import com.capdi.backend.domain.admin.entity.AdminActionTypeEnum;
 import com.capdi.backend.domain.admin.entity.AdminLog;
 import com.capdi.backend.domain.admin.entity.AdminTargetTypeEnum;
@@ -20,11 +19,17 @@ import com.capdi.backend.global.exception.CustomException;
 import com.capdi.backend.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * 관리자용 전문가 관리 서비스
@@ -42,11 +47,20 @@ public class AdminExpertService {
 
     /**
      * 전문가 목록 조회
-     * expert_profiles 테이블 전체를 페이지네이션으로 조회한다.
+     * 검색 조건에 맞는 전문가를 페이지네이션으로 조회한다.
      */
-    public Page<AdminExpertSummaryResponse> getExperts(Pageable pageable) {
-        return expertProfileRepository.findAll(pageable)
-                .map(AdminExpertSummaryResponse::from);
+    public Page<AdminExpertSummaryResponse> getExperts(VerificationStatusEnum status, String keyword, Pageable pageable) {
+        Page<ExpertProfile> profiles = expertProfileRepository.findForAdmin(status, keyword, pageable);
+        if (profiles.isEmpty()) {
+            return new PageImpl<>(List.of(), pageable, profiles.getTotalElements());
+        }
+        List<Long> ids = profiles.getContent().stream().map(ExpertProfile::getId).toList();
+        Map<Long, BusinessRegistrationInfo> businesses = businessRegistrationInfoRepository.findLatestForProfiles(ids)
+                .stream().collect(Collectors.toMap(b -> b.getExpertProfile().getId(), Function.identity()));
+        Map<Long, List<ExpertCertificate>> certificates = expertCertificateRepository.findByExpertProfileIdInOrderByIdAsc(ids)
+                .stream().collect(Collectors.groupingBy(c -> c.getExpertProfile().getId()));
+        return profiles.map(profile -> AdminExpertSummaryResponse.from(profile, businesses.get(profile.getId()),
+                certificates.getOrDefault(profile.getId(), List.of())));
     }
 
     /**
@@ -66,7 +80,7 @@ public class AdminExpertService {
     public List<AdminExpertCertificateResponse> getCertificates(Long userId) {
         ExpertProfile expertProfile = getExpertProfileByUserId(userId);
         List<ExpertCertificate> certificates =
-                expertCertificateRepository.findByExpertProfileId(expertProfile.getId());
+                expertCertificateRepository.findByExpertProfileIdOrderByCreatedAtDescIdDesc(expertProfile.getId());
 
         return certificates.stream()
                 .map(AdminExpertCertificateResponse::from)
@@ -94,17 +108,47 @@ public class AdminExpertService {
      * 현재 반려 사유는 expert profile에 저장하고 상태 변경 이력은 admin log에 기록한다.
      */
     @Transactional
-    public AdminExpertDetailResponse updateVerificationStatus(
-            Long userId,
-            AdminExpertVerificationStatusRequest request
-    ) {
-        ExpertProfile expertProfile = getExpertProfileByUserId(userId);
+    public AdminExpertDetailResponse updateVerificationStatus(Long adminId, Long userId,
+                                                              VerificationStatusEnum status, String rejectReason) {
+        if (status != VerificationStatusEnum.APPROVED && status != VerificationStatusEnum.REJECTED) {
+            throw new CustomException(ErrorCode.INVALID_ADMIN_VERIFICATION_DECISION);
+        }
+        String reason = null;
+        if (status == VerificationStatusEnum.REJECTED) {
+            if (!StringUtils.hasText(rejectReason)) {
+                throw new CustomException(ErrorCode.EXPERT_VERIFICATION_REJECT_REASON_REQUIRED);
+            }
+            reason = rejectReason.strip();
+        }
+
+        ExpertProfile expertProfile = expertProfileRepository.findByUserIdForUpdate(userId)
+                .orElseThrow(() -> new CustomException(ErrorCode.EXPERT_PROFILE_NOT_FOUND));
         VerificationStatusEnum beforeStatus = expertProfile.getVerificationStatus();
+        if (beforeStatus == status && Objects.equals(expertProfile.getRejectedReason(), reason)) {
+            return AdminExpertDetailResponse.from(expertProfile);
+        }
+        if (beforeStatus != VerificationStatusEnum.PENDING) {
+            throw new CustomException(ErrorCode.EXPERT_VERIFICATION_NOT_PENDING);
+        }
 
-        expertProfile.updateVerificationStatus(request.getVerificationStatus(), request.getRejectReason());
-        saveVerificationStatusChangeLog(expertProfile, beforeStatus, request);
-
+        expertProfile.updateVerificationStatus(status, reason);
+        String description = "verificationStatus: " + beforeStatus + " -> " + status;
+        if (reason != null) {
+            description += ", rejectReason: " + reason;
+        }
+        adminLogRepository.save(AdminLog.builder()
+                .adminId(adminId)
+                .actionType(AdminActionTypeEnum.EXPERT_VERIFICATION_STATUS_UPDATE)
+                .targetType(AdminTargetTypeEnum.EXPERT_PROFILE)
+                .targetId(expertProfile.getId())
+                .description(description)
+                .build());
         return AdminExpertDetailResponse.from(expertProfile);
+    }
+
+    public Page<AdminLog> getVerificationHistory(Long userId, Pageable pageable) {
+        return adminLogRepository.findByTargetTypeAndTargetId(
+                AdminTargetTypeEnum.EXPERT_PROFILE, getExpertProfileByUserId(userId).getId(), pageable);
     }
 
     /**
@@ -117,32 +161,4 @@ public class AdminExpertService {
                 .orElseThrow(() -> new CustomException(ErrorCode.EXPERT_PROFILE_NOT_FOUND));
     }
 
-    private void saveVerificationStatusChangeLog(
-            ExpertProfile expertProfile,
-            VerificationStatusEnum beforeStatus,
-            AdminExpertVerificationStatusRequest request
-    ) {
-        String description = buildVerificationStatusChangeDescription(beforeStatus, request);
-
-        adminLogRepository.save(AdminLog.builder()
-                .adminId(null)
-                .actionType(AdminActionTypeEnum.EXPERT_VERIFICATION_STATUS_UPDATE)
-                .targetType(AdminTargetTypeEnum.EXPERT_PROFILE)
-                .targetId(expertProfile.getId())
-                .description(description)
-                .build());
-    }
-
-    private String buildVerificationStatusChangeDescription(
-            VerificationStatusEnum beforeStatus,
-            AdminExpertVerificationStatusRequest request
-    ) {
-        String description = "verificationStatus: " + beforeStatus + " -> " + request.getVerificationStatus();
-
-        if (request.getRejectReason() != null && !request.getRejectReason().isBlank()) {
-            return description + ", rejectReason: " + request.getRejectReason();
-        }
-
-        return description;
-    }
 }

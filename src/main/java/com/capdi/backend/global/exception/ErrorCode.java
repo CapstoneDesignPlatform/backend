@@ -58,10 +58,14 @@ public enum ErrorCode {
     ALREADY_VERIFIED(HttpStatus.CONFLICT, "이미 승인된 전문가입니다."),
     INVALID_EXPERT_SPECIALTY(HttpStatus.BAD_REQUEST, "지원하지 않는 전문가 유형입니다."),
     VERIFICATION_REQUIREMENT_NOT_MET(HttpStatus.BAD_REQUEST, "인증 신청 조건을 확인해주세요."),
+    INVALID_ADMIN_VERIFICATION_DECISION(HttpStatus.BAD_REQUEST, "승인 또는 반려를 선택해주세요."),
+    EXPERT_VERIFICATION_REJECT_REASON_REQUIRED(HttpStatus.BAD_REQUEST, "반려 사유를 입력해주세요."),
+    EXPERT_VERIFICATION_NOT_PENDING(HttpStatus.CONFLICT, "심사 대기 중인 전문가만 승인하거나 반려할 수 있습니다."),
 
     // 토큰
     INVALID_TOKEN(HttpStatus.UNAUTHORIZED, "유효하지 않은 토큰입니다."),
     EXPIRED_TOKEN(HttpStatus.UNAUTHORIZED, "만료된 토큰입니다."),
+    PHONE_TOKEN_INVALID(HttpStatus.UNAUTHORIZED, "휴대폰 인증이 필요합니다."),
     REFRESH_TOKEN_NOT_FOUND(HttpStatus.UNAUTHORIZED, "리프레시 토큰을 찾을 수 없습니다."),
     REFRESH_TOKEN_EXPIRED(HttpStatus.UNAUTHORIZED, "리프레시 토큰이 만료되었습니다."),
 
@@ -106,7 +110,17 @@ public enum ErrorCode {
 
     // 기업 정보
     CLIENT_INFO_NOT_FOUND(HttpStatus.NOT_FOUND, "기업 정보를 찾을 수 없습니다."),
-    CLIENT_INFO_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 기업 정보가 등록되어 있습니다.");
+    CLIENT_INFO_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 기업 정보가 등록되어 있습니다."),
+
+    // 알림톡
+    ALIMTALK_SEND_FAILED(HttpStatus.SERVICE_UNAVAILABLE, "인증번호 발송에 실패했습니다. 잠시 후 다시 시도해주세요."),
+
+    // 휴대폰 인증
+    INVALID_PHONE_NUMBER(HttpStatus.BAD_REQUEST, "올바른 휴대폰 번호가 아닙니다."),
+    PHONE_VERIFICATION_TOO_SOON(HttpStatus.TOO_MANY_REQUESTS, "잠시 후 다시 요청해주세요."),
+    PHONE_VERIFICATION_DAILY_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "오늘 인증 요청 횟수를 초과했습니다."),
+    PHONE_VERIFICATION_SERVICE_LIMIT(HttpStatus.SERVICE_UNAVAILABLE, "인증 요청이 많아 잠시 이용할 수 없습니다."),
+    PHONE_VERIFICATION_FAILED(HttpStatus.BAD_REQUEST, "인증번호가 올바르지 않거나 만료되었습니다.");
 
     private final HttpStatus httpStatus;
     private final String message;

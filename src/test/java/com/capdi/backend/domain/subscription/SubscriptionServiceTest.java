@@ -4,6 +4,7 @@ import com.capdi.backend.domain.expert.entity.MembershipGradeEnum;
 import com.capdi.backend.domain.subscription.dto.SubscriptionDtos.*;
 import com.capdi.backend.domain.subscription.exception.SubscriptionException;
 import com.capdi.backend.domain.subscription.gateway.SubscriptionPgClient;
+import com.capdi.backend.domain.subscription.gateway.SubscriptionPgClient.Outcome;
 import com.capdi.backend.domain.subscription.model.SubscriptionModels.PaymentStatus;
 import com.capdi.backend.domain.subscription.repository.SubscriptionRepository;
 import com.capdi.backend.domain.subscription.service.*;
@@ -23,6 +24,7 @@ import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.test.util.ReflectionTestUtils;
 import javax.sql.DataSource;
 import java.math.BigDecimal;
 import java.time.*;
@@ -60,6 +62,7 @@ class SubscriptionServiceTest {
         jdbc.execute("CREATE TABLE users (id BIGINT PRIMARY KEY, user_type VARCHAR(20) NOT NULL)");
         jdbc.execute("CREATE TABLE expert_profiles (id BIGINT PRIMARY KEY, user_id BIGINT UNIQUE, membership_grade VARCHAR(20) DEFAULT 'BUSINESS', updated_at TIMESTAMP)");
         new ResourceDatabasePopulator(new ClassPathResource("db/migration/V19__add_expert_subscriptions.sql")).execute(dataSource);
+        new ResourceDatabasePopulator(new ClassPathResource("db/migration/V35__add_subscription_auto_renewal.sql")).execute(dataSource);
         jdbc.update("INSERT INTO users VALUES (1, 'EXPERT'), (2, 'EXPERT'), (3, 'CLIENT'), (4, 'ADMIN')");
         jdbc.update("INSERT INTO expert_profiles (id, user_id) VALUES (11, 1), (12, 2)");
         jdbc.update("""
@@ -247,6 +250,151 @@ class SubscriptionServiceTest {
                     grade, plan_version, amount, currency, period_months, status, provider, created_at, updated_at
                 FROM subscription_payments
                 """)).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+
+    @Test void consentedSubscriptionRenewsUsingThePaidPlanSnapshot() {
+        var first = service.create(1, "renew-first", request()).payment();
+        service.setAutoRenew(1, new AutoRenewRequest(true, true, "terms-v1"));
+        assertThat(service.current(1).autoRenew()).isTrue();
+        assertThat(service.current(1).nextBillingAt()).isEqualTo(first.periodEnd());
+        jdbc.update("UPDATE subscription_plans SET amount=13000, plan_version=2 WHERE id=1");
+        jdbc.update("UPDATE expert_subscriptions SET next_billing_at=? WHERE expert_profile_id=11",
+                LocalDateTime.ofInstant(NOW, ZoneOffset.UTC).minusSeconds(1));
+
+        assertThat(service.processDueRenewals(10)).isEqualTo(1);
+        assertThat(payments()).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT amount FROM subscription_payments WHERE cycle_number=2", BigDecimal.class))
+                .isEqualByComparingTo("12000");
+        assertThat(jdbc.queryForObject("SELECT status FROM subscription_payments WHERE cycle_number=2", String.class))
+                .isEqualTo("PAID");
+        assertThat(pg.chargeCalls.get()).isEqualTo(2);
+        assertThat(service.current(1).autoRenew()).isTrue();
+    }
+
+    @Test void failedRenewalStopsByDefaultAndExplicitConsentCanReactivateWithNewCycle() {
+        service.create(1, "renew-fail-first", request());
+        service.setAutoRenew(1, new AutoRenewRequest(true, true, "terms-v1"));
+        jdbc.update("UPDATE expert_subscriptions SET next_billing_at=? WHERE expert_profile_id=11",
+                LocalDateTime.ofInstant(NOW, ZoneOffset.UTC).minusSeconds(1));
+        pg.outcome = Outcome.FAILED;
+        assertThat(service.processDueRenewals(10)).isEqualTo(1);
+        assertThat(service.current(1).autoRenew()).isFalse();
+        assertThat(service.current(1).periodEnd()).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT status FROM subscription_payments WHERE cycle_number=2", String.class)).isEqualTo("FAILED");
+
+        pg.outcome = Outcome.SUCCEEDED;
+        service.setAutoRenew(1, new AutoRenewRequest(true, true, "terms-v2"));
+        jdbc.update("UPDATE expert_subscriptions SET next_billing_at=? WHERE expert_profile_id=11",
+                LocalDateTime.ofInstant(NOW, ZoneOffset.UTC).minusSeconds(1));
+        assertThat(service.processDueRenewals(10)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT MAX(cycle_number) FROM subscription_payments", Integer.class)).isEqualTo(3);
+        assertThat(service.current(1).autoRenew()).isTrue();
+    }
+
+    @Test void unknownRenewalIsRecoveredByLookupWithoutSecondCharge() {
+        service.create(1, "renew-unknown-first", request());
+        service.setAutoRenew(1, new AutoRenewRequest(true, true, "terms-v1"));
+        jdbc.update("UPDATE expert_subscriptions SET next_billing_at=? WHERE expert_profile_id=11",
+                LocalDateTime.ofInstant(NOW, ZoneOffset.UTC).minusSeconds(1));
+        pg.chargeTimeout = true;
+        assertThat(service.processDueRenewals(10)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT status FROM subscription_payments WHERE cycle_number=2", String.class)).isEqualTo("UNKNOWN");
+
+        pg.chargeTimeout = false;
+        assertThat(service.processDueRenewals(10)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT status FROM subscription_payments WHERE cycle_number=2", String.class)).isEqualTo("PAID");
+        assertThat(pg.chargeCalls.get()).isEqualTo(2);
+        assertThat(pg.lookupCalls.get()).isEqualTo(1);
+    }
+
+    @Test void cancellationPreservesPaidPeriodAndPreventsDueChargeUntilFreshConsent() {
+        var first = service.create(1, "renew-cancel-first", request()).payment();
+        service.setAutoRenew(1, new AutoRenewRequest(true, true, "terms-v1"));
+        var canceled = service.setAutoRenew(1, new AutoRenewRequest(false, false, null));
+        assertThat(canceled.autoRenew()).isFalse();
+        assertThat(canceled.periodEnd()).isEqualTo(first.periodEnd());
+        jdbc.update("UPDATE expert_subscriptions SET next_billing_at=? WHERE expert_profile_id=11",
+                LocalDateTime.ofInstant(NOW, ZoneOffset.UTC).minusSeconds(1));
+        assertThat(service.processDueRenewals(10)).isZero();
+        assertThat(payments()).isEqualTo(1);
+
+        service.setAutoRenew(1, new AutoRenewRequest(true, true, "terms-v2"));
+        assertThat(service.current(1).autoRenew()).isTrue();
+    }
+
+    @Test void retryDelayIsExplicitAndRetryReusesTheSameCycleIdentity() {
+        ReflectionTestUtils.setField(service, "renewalMaxRetriesSetting", "1");
+        var first = service.create(1, "renew-retry-first", request()).payment();
+        service.setAutoRenew(1, new AutoRenewRequest(true, true, "terms-v1"));
+        jdbc.update("UPDATE expert_subscriptions SET next_billing_at=? WHERE expert_profile_id=11",
+                LocalDateTime.ofInstant(NOW, ZoneOffset.UTC).minusSeconds(1));
+        pg.outcome = Outcome.FAILED;
+        service.processDueRenewals(10);
+        String cycleOrder = jdbc.queryForObject("SELECT order_id FROM subscription_payments WHERE cycle_number=2", String.class);
+        assertThat(jdbc.queryForObject("SELECT renewal_retry_count FROM subscription_payments WHERE cycle_number=2", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT renewal_retry_at FROM subscription_payments WHERE cycle_number=2", LocalDateTime.class))
+                .isAfter(LocalDateTime.ofInstant(NOW, ZoneOffset.UTC));
+
+        jdbc.update("UPDATE subscription_payments SET renewal_retry_at=? WHERE cycle_number=2",
+                LocalDateTime.ofInstant(NOW, ZoneOffset.UTC).minusSeconds(1));
+        pg.outcome = Outcome.SUCCEEDED;
+        service.processDueRenewals(10);
+        assertThat(jdbc.queryForObject("SELECT order_id FROM subscription_payments WHERE cycle_number=2", String.class)).isEqualTo(cycleOrder);
+        assertThat(jdbc.queryForObject("SELECT renewal_attempt_count FROM subscription_payments WHERE cycle_number=2", Integer.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT status FROM subscription_payments WHERE cycle_number=2", String.class)).isEqualTo("PAID");
+        assertThat(service.payment(1, first.orderId()).status()).isEqualTo(PaymentStatus.PAID);
+    }
+
+    @Test void disabledProviderAndNonOwnerCannotClaimOrChangeRenewal() {
+        service.create(1, "renew-guard-first", request());
+        service.setAutoRenew(1, new AutoRenewRequest(true, true, "terms-v1"));
+        jdbc.update("UPDATE expert_subscriptions SET next_billing_at=? WHERE expert_profile_id=11",
+                LocalDateTime.ofInstant(NOW, ZoneOffset.UTC).minusSeconds(1));
+        pg.enabled = false;
+        assertThat(service.processDueRenewals(10)).isZero();
+        assertThat(payments()).isEqualTo(1);
+        assertThat(service.setAutoRenew(2, new AutoRenewRequest(false, false, null)).autoRenew()).isFalse();
+        assertThat(service.current(1).autoRenew()).isTrue();
+        pg.enabled = true;
+        assertThat(service.processDueRenewals(10)).isEqualTo(1);
+        assertThat(pg.chargeCalls.get()).isEqualTo(2);
+    }
+
+    @Test void canceledSubscriptionStillReconcilesAnAlreadyUncertainChargeByLookupOnly() {
+        service.create(1, "renew-cancel-unknown-first", request());
+        service.setAutoRenew(1, new AutoRenewRequest(true, true, "terms-v1"));
+        jdbc.update("UPDATE expert_subscriptions SET next_billing_at=? WHERE expert_profile_id=11",
+                LocalDateTime.ofInstant(NOW, ZoneOffset.UTC).minusSeconds(1));
+        pg.chargeTimeout = true;
+        service.processDueRenewals(10);
+        assertThat(jdbc.queryForObject("SELECT status FROM subscription_payments WHERE cycle_number=2", String.class)).isEqualTo("UNKNOWN");
+
+        service.setAutoRenew(1, new AutoRenewRequest(false, false, null));
+        pg.chargeTimeout = false;
+        assertThat(service.processDueRenewals(10)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT status FROM subscription_payments WHERE cycle_number=2", String.class)).isEqualTo("PAID");
+        assertThat(service.current(1).autoRenew()).isFalse();
+        assertThat(pg.chargeCalls.get()).isEqualTo(2);
+        assertThat(pg.lookupCalls.get()).isEqualTo(1);
+    }
+
+    @Test void concurrentWorkersCreateOneChargeForTheSameDueCycle() throws Exception {
+        service.create(1, "renew-race-first", request());
+        service.setAutoRenew(1, new AutoRenewRequest(true, true, "terms-v1"));
+        jdbc.update("UPDATE expert_subscriptions SET next_billing_at=? WHERE expert_profile_id=11",
+                LocalDateTime.ofInstant(NOW, ZoneOffset.UTC).minusSeconds(1));
+        pg.entered = new CountDownLatch(1); pg.release = new CountDownLatch(1);
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> service.processDueRenewals(10));
+            assertThat(pg.entered.await(5, TimeUnit.SECONDS)).isTrue();
+            var second = executor.submit(() -> service.processDueRenewals(10));
+            pg.release.countDown();
+            first.get(5, TimeUnit.SECONDS); second.get(5, TimeUnit.SECONDS);
+        } finally { pg.release.countDown(); }
+        assertThat(pg.chargeCalls.get()).isEqualTo(2);
+        assertThat(payments()).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT status FROM subscription_payments WHERE cycle_number=2", String.class))
+                .isEqualTo("PAID");
     }
 
     static class FakePg implements SubscriptionPgClient {
