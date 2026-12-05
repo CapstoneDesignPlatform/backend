@@ -3,13 +3,16 @@ package com.capdi.backend.domain.announcement.service;
 import com.capdi.backend.domain.announcement.dto.AnnouncementCreateRequest;
 import com.capdi.backend.domain.announcement.dto.AnnouncementCreateResponse;
 import com.capdi.backend.domain.announcement.entity.Announcement;
+import com.capdi.backend.global.util.PhoneNumbers;
 import com.capdi.backend.domain.announcement.entity.AnnouncementProgressStepEnum;
 import com.capdi.backend.domain.announcement.repository.AnnouncementRepository;
 import com.capdi.backend.domain.client.entity.ClientInfo;
 import com.capdi.backend.domain.client.dto.ClientInfoRequest;
 import com.capdi.backend.domain.client.repository.ClientRepository;
 import com.capdi.backend.domain.user.entity.User;
+import com.capdi.backend.domain.notification.event.AnnouncementCreatedEvent;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +23,7 @@ public class AnnouncementSaverService {
 
     private final AnnouncementRepository announcementRepository;
     private final ClientRepository clientRepository;
+    private final ApplicationEventPublisher events;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public AnnouncementCreateResponse save(
@@ -29,11 +33,11 @@ public class AnnouncementSaverService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public AnnouncementCreateResponse saveGuest(
-            AnnouncementCreateRequest request, ClientInfoRequest clientRequest, String code) {
+            AnnouncementCreateRequest request, ClientInfoRequest clientRequest, String code, String verifiedPhone) {
         ClientInfo clientInfo = clientRepository.save(ClientInfo.builder()
                 .user(null)
                 .representativeName(clientRequest.getRepresentativeName())
-                .contact(clientRequest.getContact())
+                .contact(PhoneNumbers.format(verifiedPhone))
                 .email(clientRequest.getEmail())
                 .companyName(clientRequest.getCompanyName())
                 .businessNumber(clientRequest.getBusinessNumber())
@@ -71,6 +75,7 @@ public class AnnouncementSaverService {
         }
 
         announcementRepository.saveAndFlush(announcement);
+        events.publishEvent(new AnnouncementCreatedEvent(code));
         return AnnouncementCreateResponse.of(code);
     }
 }

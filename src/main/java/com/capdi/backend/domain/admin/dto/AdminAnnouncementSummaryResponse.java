@@ -16,6 +16,8 @@ public class AdminAnnouncementSummaryResponse {
     private String announcementCode;
     private String companyName;
     private String clientName;
+    private String businessNumber;
+    private String clientContact;
     private String purpose;
     private String industry;
     private AnnouncementStatusEnum status;
@@ -29,6 +31,8 @@ public class AdminAnnouncementSummaryResponse {
                 .announcementCode(announcement.getAnnouncementCode())
                 .companyName(announcement.getClientInfo().getCompanyName())
                 .clientName(announcement.getClientInfo().getRepresentativeName())
+                .businessNumber(announcement.getClientInfo().getBusinessNumber())
+                .clientContact(announcement.getClientInfo().getContact())
                 .purpose(announcement.getPurpose().name())
                 .industry(announcement.getIndustry().name())
                 .status(announcement.getStatus())

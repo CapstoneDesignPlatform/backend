@@ -20,7 +20,9 @@ import com.capdi.backend.domain.expert.repository.ExpertProfileRepository;
 import com.capdi.backend.global.exception.CustomException;
 import com.capdi.backend.global.exception.ErrorCode;
 import com.capdi.backend.global.response.PageResponse;
+import com.capdi.backend.domain.notification.event.BidArrivedEvent;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -41,6 +43,7 @@ public class BidService {
     private final AnnouncementRepository announcementRepository;
     private final ExpertProfileRepository expertProfileRepository;
     private final BidSelectionHistoryRepository selectionHistory;
+    private final ApplicationEventPublisher events;
 
     @Transactional
     public BidResponse createBid(Long loginUserId, String announcementCode, BidCreateRequest request) {
@@ -70,6 +73,7 @@ public class BidService {
 
         Bid bid = Bid.create(announcement, expertProfile.getUser(), request.getBidAmount());
         Bid savedBid = bidRepository.save(bid);
+        events.publishEvent(new BidArrivedEvent(announcementCode));
         long totalBidCount = bidRepository.countByAnnouncementCodeWithLock(announcementCode);
 
         return BidResponse.from(savedBid, totalBidCount);
@@ -162,11 +166,11 @@ public class BidService {
     }
 
     @Transactional
-    public ExpertSelectResponse selectGuestExpert(String announcementCode, Long bidId, ExpertSelectRequest request) {
+    public ExpertSelectResponse selectGuestExpert(String announcementCode, Long bidId, ExpertSelectRequest request, String verifiedPhone) {
         Announcement announcement = announcementRepository.findByAnnouncementCodeWithLock(announcementCode)
                 .orElseThrow(() -> new CustomException(ErrorCode.ANNOUNCEMENT_NOT_FOUND));
 
-        if (!announcement.isGuest()) {
+        if (!announcement.isGuestOwnedBy(verifiedPhone)) {
             throw new CustomException(ErrorCode.ANNOUNCEMENT_FORBIDDEN);
         }
 

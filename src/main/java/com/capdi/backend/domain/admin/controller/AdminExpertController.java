@@ -132,14 +132,15 @@ public class AdminExpertController {
     }
 
     @GetMapping("/{userId}/files/{fileId}/download")
-    @Operation(summary = "전문가 심사 서류 다운로드")
-    public ResponseEntity<Resource> downloadFile(@PathVariable Long userId, @PathVariable Long fileId) {
-        ExpertFileService.AdminFileDownload file = expertFileService.downloadForAdmin(userId, fileId);
+    @Operation(summary = "전문가 제출 서류 원본 다운로드",
+            description = "전문가 회원 ID와 자격증 또는 사업자등록 정보에서 조회한 fileId로 원본 파일을 다운로드한다.")
+    public ResponseEntity<Resource> downloadDocument(@PathVariable Long userId, @PathVariable Long fileId) {
+        ExpertFileService.DocumentDownload file = expertFileService.downloadSubmittedDocument(userId, fileId);
         ContentDisposition disposition = ContentDisposition.attachment()
-                .filename(file.filename(), StandardCharsets.UTF_8)
+                .filename(file.originalName(), StandardCharsets.UTF_8)
                 .build();
         return ResponseEntity.ok()
-                .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .contentType(MediaType.parseMediaType(file.mimeType()))
                 .cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
                 .header(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, HttpHeaders.CONTENT_DISPOSITION)

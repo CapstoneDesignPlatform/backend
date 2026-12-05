@@ -60,6 +60,52 @@ class PortOneFinancialGatewayTest {
   assertThat(gateway.lookup(refund(),null).state()).isEqualTo(FinancialGateway.State.SUCCEEDED);
   assertThat(calls).hasSize(1);assertThat(calls.getFirst().method()).isEqualTo("GET");
  }
+ @Test void timedOutCancelCanOnlyRecoverByLookupAndNeverRepeatsPost(){
+  var sequence=new ArrayList<String>();
+  ObjectNode paid=payment();
+  ObjectNode cancelled=payment();cancelled.put("status","PARTIAL_CANCELLED");
+  cancelled.withObject("/amount").put("cancelled",100);cancelled.withArray("/cancellations").add(cancel("SUCCEEDED",100));
+  var transport=(PortOneFinancialTransport)(method,path,query,body,key)->{
+   sequence.add(method);
+   if("POST".equals(method))throw new FinancialGatewayException(FinancialGatewayException.Failure.TIMEOUT);
+   ObjectNode response=sequence.size()==1?paid:cancelled;
+   return new PortOneFinancialTransport.Reply(200,response.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+  };
+  var recovering=new PortOneFinancialGateway(new PortOneSettings(true,true,"SANDBOX","merchant-test","store-test","channel-test",
+   "SYNTHETIC_API_SECRET",null,Duration.ofSeconds(3)),transport,mapper,EnumSet.allOf(FinancialGateway.Kind.class));
+
+  assertThatThrownBy(()->recovering.submit(refund())).isInstanceOf(FinancialGatewayException.class);
+  var observed=recovering.lookup(refund(),null);
+
+  assertThat(observed.state()).isEqualTo(FinancialGateway.State.SUCCEEDED);
+  assertThat(sequence).containsExactly("GET","POST","GET");
+ }
+ @Test void staleProviderCancellableAmountBlocksCancelBeforePost(){
+  ObjectNode alreadyChanged=payment();alreadyChanged.put("status","PARTIAL_CANCELLED");
+  alreadyChanged.withObject("/amount").put("cancelled",100);replies.add(alreadyChanged);
+
+  assertThatThrownBy(()->gateway.submit(refund())).isInstanceOf(FinancialGatewayException.class);
+
+  assertThat(calls).hasSize(1).allSatisfy(call->assertThat(call.method()).isEqualTo("GET"));
+ }
+ @Test void providerHttpFailureIsGenericAndNeverExposesResponseBody(){
+  String sentinel="SYNTHETIC_PROVIDER_ERROR_SECRET_SENTINEL";
+  var responseQueue=new java.util.concurrent.atomic.AtomicInteger();
+  var transport=(PortOneFinancialTransport)(method,path,query,body,key)->{
+   calls.add(new Call(method,path,query,body,key));
+   if(responseQueue.getAndIncrement()==0)
+    return new PortOneFinancialTransport.Reply(200,payment().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+   return new PortOneFinancialTransport.Reply(400,("{\"message\":\""+sentinel+"\"}").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+  };
+  var rejected=new PortOneFinancialGateway(new PortOneSettings(true,true,"SANDBOX","merchant-test","store-test","channel-test",
+   "SYNTHETIC_API_SECRET",null,Duration.ofSeconds(3)),transport,mapper,EnumSet.allOf(FinancialGateway.Kind.class));
+
+  Throwable failure=catchThrowable(()->rejected.submit(refund()));
+
+  assertThat(failure).isInstanceOf(FinancialGatewayException.class);
+  assertThat(failure.getMessage()).doesNotContain(sentinel,"SYNTHETIC_API_SECRET");
+  assertThat(calls).extracting(Call::method).containsExactly("GET","POST");
+ }
  @ParameterizedTest @ValueSource(ints={0,99,101,1001})
  void wrongCancellationAmountNeverConfirmsRefund(int amount){
   replies.add(payment());replies.add(mapper.createObjectNode().set("cancellation",cancel("SUCCEEDED",amount)));
@@ -118,6 +164,36 @@ class PortOneFinancialGatewayTest {
   assertThat(calls.getFirst().method()).isEqualTo("GET");
   assertThat(calls.getFirst().query()).containsEntry("taxInvoiceKeyType","SUPPLIER").containsEntry("test","true");
  }
+ @Test void immediateIssueIsFollowedByOneIdempotentNtsDispatchAndReturnsSeparateStates(){
+  replies.add(mapper.createObjectNode().set("taxInvoice",issued("ISSUED")));
+  replies.add(mapper.createObjectNode().set("taxInvoice",issued("WAITING_SENDING")));
+  var e=gateway.submit(invoice());
+  assertThat(e.state()).isEqualTo(FinancialGateway.State.SUCCEEDED);
+  assertThat(e.ntsState()).isEqualTo(FinancialGateway.NtsState.PENDING);
+  assertThat(calls).hasSize(2);
+  assertThat(calls.get(0).method()).isEqualTo("POST");
+  assertThat(calls.get(0).path()).isEqualTo("/b2b/tax-invoices/issue-immediately");
+  assertThat(calls.get(1).method()).isEqualTo("POST");
+  assertThat(calls.get(1).path()).isEqualTo("/b2b/tax-invoices/tax-test/send-to-nts");
+  assertThat(calls.get(1).query()).containsEntry("taxInvoiceKeyType","TAX_INVOICE_ID").containsEntry("test","true");
+ }
+ @Test void uncertainNtsDispatchRecoversWithGetAndNeverRepeatsIssueOrDispatchPosts(){
+  var sequence=new ArrayList<String>();
+  var transport=(PortOneFinancialTransport)(method,path,query,body,key)->{
+   sequence.add(method+" "+path);
+   if(sequence.size()==1)return new PortOneFinancialTransport.Reply(200,
+     mapper.createObjectNode().set("taxInvoice",issued("ISSUED")).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+   if(sequence.size()==2)throw new FinancialGatewayException(FinancialGatewayException.Failure.TIMEOUT);
+   return new PortOneFinancialTransport.Reply(200,issued("WAITING_SENDING").toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+  };
+  var recovering=new PortOneFinancialGateway(new PortOneSettings(true,true,"SANDBOX","merchant-test","store-test","channel-test",
+    "SYNTHETIC_API_SECRET",null,Duration.ofSeconds(3)),transport,mapper,EnumSet.allOf(FinancialGateway.Kind.class));
+
+  assertThatThrownBy(()->recovering.submit(invoice())).isInstanceOf(FinancialGatewayException.class);
+  assertThat(recovering.lookup(invoice(),"tax-test").ntsState()).isEqualTo(FinancialGateway.NtsState.PENDING);
+  assertThat(sequence).containsExactly("POST /b2b/tax-invoices/issue-immediately",
+    "POST /b2b/tax-invoices/tax-test/send-to-nts","GET /b2b/tax-invoices/tax-test");
+ }
  @Test void invoiceAmountAndUnknownStatusFailClosed(){
   var n=issued("ISSUED");n.put("totalAmount",999);replies.add(n);
   assertThatThrownBy(()->gateway.lookup(invoice(),"tax-test")).isInstanceOf(FinancialGatewayException.class);
@@ -126,14 +202,34 @@ class PortOneFinancialGatewayTest {
  @Test void correctionHasSeparateDocumentKeyAndExplicitOriginalReference(){
   var p=(ObjectNode)invoice().payload();p.put("originalExternalId","original-tax");p.put("modification","CORRECTION_OF_ENTRY_ERRORS");
   replies.add(mapper.createObjectNode().set("taxInvoice",issued("ISSUED")));
+  replies.add(mapper.createObjectNode().set("taxInvoice",issued("WAITING_SENDING")));
   gateway.submit(new FinancialGateway.Command(ref,FinancialGateway.Kind.TAX_INVOICE,p));
   assertThat(calls.getFirst().body().path("modification").path("taxInvoiceKey").asText()).isEqualTo("original-tax");
   assertThat(calls.getFirst().body().path("modification").path("taxInvoiceKeyType").asText()).isEqualTo("TAX_INVOICE_ID");
+  assertThat(calls).hasSize(2);
  }
  @Test void payoutCompletionRecordingApiIsNeverUsedToSendMoney(){
   assertThat(gateway.canSubmit(FinancialGateway.Kind.PAYOUT)).isFalse();
   assertThatThrownBy(()->gateway.submit(new FinancialGateway.Command(ref,FinancialGateway.Kind.PAYOUT,node("{}")))).isInstanceOf(FinancialGatewayException.class);
   assertThat(calls).isEmpty();
+ }
+ @Test void payoutHistoryLookupIsReadOnlyAndCannotProveTransferCompletion(){
+  var item=node("{\"id\":\"payout-test\",\"partner\":{\"id\":\"partner-test\",\"isForTest\":true},"
+    +"\"currency\":\"KRW\",\"amount\":900,\"account\":{\"number\":\"synthetic-account\",\"bank\":\"IBK\"},"
+    +"\"method\":\"AGENCY\",\"status\":\"CONFIRMED\"}");
+  var response=mapper.createObjectNode();response.putArray("items").add(item);replies.add(response);
+  assertThat(replies.peek().path("items").size()).isEqualTo(1);
+  var payload=node("{\"amount\":900,\"partnerId\":\"partner-test\",\"account\":{\"number\":\"synthetic-account\",\"bank\":\"IBK\"}}");
+  var command=new FinancialGateway.Command(ref,FinancialGateway.Kind.PAYOUT,payload);
+
+  var evidence=gateway.lookup(command,"payout-test");
+
+  assertThat(evidence.state()).isEqualTo(FinancialGateway.State.PENDING);
+  assertThat(evidence.amount()).isEqualByComparingTo("900");
+  assertThat(calls).hasSize(1);
+  assertThat(calls.getFirst().method()).isEqualTo("GET");
+  assertThat(calls.getFirst().path()).isEqualTo("/platform/payouts");
+  assertThat(calls.getFirst().body()).isNull();
  }
  @Test void bankVerificationFailureIsNotNtsMatchOrKycApproval(){
   var p=registered();p.withObject("/account").put("status","VERIFY_FAILED");replies.add(p);

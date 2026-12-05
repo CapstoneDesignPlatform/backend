@@ -4,6 +4,8 @@ import com.capdi.backend.domain.announcement.entity.Announcement;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -19,6 +21,16 @@ import java.util.Optional;
 public interface AnnouncementRepository extends JpaRepository<Announcement, Long> {
 
     Optional<Announcement> findByAnnouncementCode(String announcementCode);
+
+    // fetch-join so the non-transactional reminder job can resolve the recipient without LazyInitializationException
+    @EntityGraph(attributePaths = {"user", "clientInfo"})
+    List<Announcement> findAllByStatusAndProgressStepAndCreatedAtBeforeAndOpenReminderSentAtIsNull(
+            AnnouncementStatusEnum status, AnnouncementProgressStepEnum step, java.time.LocalDateTime before);
+
+    @Modifying
+    @Transactional
+    @Query("update Announcement a set a.openReminderSentAt = :now where a.id = :id and a.openReminderSentAt is null and a.status = :status")
+    int markOpenReminderSent(@Param("id") Long id, @Param("now") java.time.LocalDateTime now, @Param("status") AnnouncementStatusEnum status);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT a FROM Announcement a WHERE a.announcementCode = :code")
@@ -47,4 +59,9 @@ public interface AnnouncementRepository extends JpaRepository<Announcement, Long
                                      @Param("keyword") String keyword, Pageable pageable);
 
     List<Announcement> findAllByClientInfoOrderByCreatedAtDesc(ClientInfo clientInfo);
+
+    @Query(value = "SELECT a.* FROM announcement a JOIN client_info c ON c.id = a.client_info_id "
+            + "WHERE a.user_id IS NULL AND c.user_id IS NULL "
+            + "AND REGEXP_REPLACE(c.contact, '[^0-9]', '') = :digits ORDER BY a.created_at DESC", nativeQuery = true)
+    List<Announcement> findAllGuestByContactDigits(@Param("digits") String digits);
 }

@@ -13,6 +13,7 @@ public interface ExpertCertificateRepository extends JpaRepository<ExpertCertifi
     @EntityGraph(attributePaths = "file")
     List<ExpertCertificate> findByExpertProfileIdOrderByCreatedAtDescIdDesc(Long expertProfileId);
 
+    List<ExpertCertificate> findByExpertProfileIdInOrderByIdAsc(List<Long> profileIds);
 
     boolean existsByFile_Id(Long fileId);
 }

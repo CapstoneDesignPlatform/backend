@@ -85,7 +85,7 @@ public class ClientService {
             throw new CustomException(ErrorCode.CLIENT_INFO_REQUIRED_AFTER_BID);
         }
 
-        applyClientInfoUpdate(clientInfo, request);
+        applyClientInfoUpdate(clientInfo, request, request.getContact());
 
         AnnouncementProgressStepEnum targetStep = progressStepFor(complete);
         activeAnnouncements.stream()
@@ -96,11 +96,11 @@ public class ClientService {
     }
 
     @Transactional
-    public ClientInfoResponse updateGuestClientInfo(String announcementCode, ClientInfoRequest request) {
+    public ClientInfoResponse updateGuestClientInfo(String announcementCode, ClientInfoRequest request, String verifiedPhone) {
         Announcement announcement = announcementRepository.findByAnnouncementCodeWithLock(announcementCode)
                 .orElseThrow(() -> new CustomException(ErrorCode.ANNOUNCEMENT_NOT_FOUND));
 
-        if (!announcement.isGuest()) {
+        if (!announcement.isGuestOwnedBy(verifiedPhone)) {
             throw new CustomException(ErrorCode.ANNOUNCEMENT_FORBIDDEN);
         }
 
@@ -120,7 +120,7 @@ public class ClientService {
         }
 
         ClientInfo clientInfo = announcement.getClientInfo();
-        applyClientInfoUpdate(clientInfo, request);
+        applyClientInfoUpdate(clientInfo, request, clientInfo.getContact());
         announcement.updateProgressStep(progressStepFor(complete));
 
         clientRepository.flush();
@@ -138,12 +138,12 @@ public class ClientService {
                 : AnnouncementProgressStepEnum.STEP_1_REGISTERED;
     }
 
-    private void applyClientInfoUpdate(ClientInfo clientInfo, ClientInfoRequest request) {
+    private void applyClientInfoUpdate(ClientInfo clientInfo, ClientInfoRequest request, String contact) {
         clientInfo.update(
                 request.getCompanyName(),
                 request.getBusinessNumber(),
                 request.getRepresentativeName(),
-                request.getContact(),
+                contact,
                 request.getEmail(),
                 request.getAddress(),
                 request.getWebsite(),

@@ -16,7 +16,8 @@ public final class SubscriptionModels {
     public record Subscription(long id, long expertProfileId, long planId, String registrationId,
                                String customerRef, String provider, LocalDateTime registrationExpiresAt,
                                String encryptedBillingKey, Status status, LocalDateTime periodStart,
-                               LocalDateTime periodEnd, LocalDateTime nextBillingAt, boolean autoRenew) {
+                               LocalDateTime periodEnd, LocalDateTime nextBillingAt, boolean autoRenew,
+                               LocalDateTime renewalConsentAt, String renewalConsentVersion) {
         @Override public String toString() { return "Subscription[id=" + id + ", status=" + status + "]"; }
     }
 
@@ -24,7 +25,10 @@ public final class SubscriptionModels {
                           String requestHash, MembershipGradeEnum grade, int planVersion,
                           BigDecimal amount, String currency, int periodMonths, PaymentStatus status,
                           String provider, String providerPaymentId, String failureCode,
-                          LocalDateTime paidAt, LocalDateTime periodStart, LocalDateTime periodEnd) { }
+                          LocalDateTime paidAt, LocalDateTime periodStart, LocalDateTime periodEnd,
+                          int cycleNumber, int renewalRetryCount, int renewalAttemptCount,
+                          LocalDateTime renewalRetryAt) { }
 
     public record Prepared(Payment payment, Subscription subscription, boolean execute) { }
+    public record RenewalClaim(Payment payment, Subscription subscription, boolean lookupOnly) { }
 }

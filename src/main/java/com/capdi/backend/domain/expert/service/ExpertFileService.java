@@ -172,20 +172,19 @@ public class ExpertFileService {
 
     public Resource downloadFile(Long loginUserId, Long fileId) {
         ExpertProfile expertProfile = getMyExpertProfile(loginUserId);
-        return readFile(getOwnedFile(fileId, expertProfile));
+        return readableResource(getOwnedFile(fileId, expertProfile));
     }
+
+    public record DocumentDownload(Resource resource, String originalName, String mimeType) {}
 
     @PreAuthorize("hasRole('ADMIN')")
-    public AdminFileDownload downloadForAdmin(Long userId, Long fileId) {
-        ExpertFile expertFile = expertFileRepository.findByIdAndExpertProfile_User_Id(fileId, userId)
+    public DocumentDownload downloadSubmittedDocument(Long expertUserId, Long fileId) {
+        ExpertFile file = expertFileRepository.findSubmittedDocument(expertUserId, fileId)
                 .orElseThrow(() -> new CustomException(ErrorCode.NOT_FOUND));
-        return new AdminFileDownload(expertFile.getOriginalName(), readFile(expertFile));
+        return new DocumentDownload(readableResource(file), file.getOriginalName(), file.getMimeType().getMimeType());
     }
 
-    public record AdminFileDownload(String filename, Resource resource) {
-    }
-
-    private Resource readFile(ExpertFile expertFile) {
+    private Resource readableResource(ExpertFile expertFile) {
         try {
             Path filePath = Paths.get(expertFile.getFilePath()).toAbsolutePath().normalize();
             Resource resource = new UrlResource(filePath.toUri());

@@ -19,6 +19,10 @@ import java.util.Optional;
 
 public interface ExpertProfileRepository extends JpaRepository<ExpertProfile, Long> {
 
+    @Override
+    @EntityGraph(attributePaths = "user")
+    Page<ExpertProfile> findAll(Pageable pageable);
+
     Optional<ExpertProfile> findByUserId(Long userId);
     List<ExpertProfile> findByUserIdIn(Collection<Long> userIds);
 

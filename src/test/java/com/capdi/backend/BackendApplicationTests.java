@@ -184,9 +184,16 @@ public class BackendApplicationTests {
         certificates.save(ExpertCertificate.create(expert, file, certificateType.getLabel(), "CAPDI-001",
                 LocalDate.of(2025, 5, 1), expiry, expert.getUser().getName()));
 
+        mvc.perform(get("/admin/experts").param("keyword", "document-owner").param("status", "PENDING")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(admin)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].certificates[0].fileId").value(file.getId()));
+
         String route = "/admin/experts/" + expert.getUser().getId() + "/files/" + file.getId() + "/download";
         mvc.perform(get(route).header(HttpHeaders.AUTHORIZATION, bearer(admin)))
                 .andExpect(status().isOk()).andExpect(header().exists(HttpHeaders.CONTENT_DISPOSITION))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
                 .andExpect(content().bytes(Files.readAllBytes(storedFile)));
         mvc.perform(get(route).header(HttpHeaders.AUTHORIZATION, bearer(expert.getUser())))
                 .andExpect(status().isForbidden());

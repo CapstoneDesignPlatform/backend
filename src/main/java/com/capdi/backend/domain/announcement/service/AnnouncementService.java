@@ -22,6 +22,9 @@ import com.capdi.backend.domain.user.entity.User;
 import com.capdi.backend.domain.user.repository.UserRepository;
 import com.capdi.backend.global.exception.CustomException;
 import com.capdi.backend.global.exception.ErrorCode;
+import com.capdi.backend.global.jwt.JwtUtil;
+import com.capdi.backend.global.util.PhoneNumbers;
+import com.capdi.backend.domain.announcement.dto.AnnouncementResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -30,7 +33,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -45,6 +47,7 @@ public class AnnouncementService {
     private final BidRepository bidRepository;
     private final ExpertProfileRepository expertProfileRepository;
     private final AnnouncementSaverService announcementSaverService;
+    private final JwtUtil jwtUtil;
 
     private static final int MAX_RETRY_COUNT = 3;
 
@@ -54,21 +57,20 @@ public class AnnouncementService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
 
-        return saveWithGeneratedCode(clientInfo.getContact(),
+        return saveWithGeneratedCode(
                 code -> announcementSaverService.save(request, user, clientInfo, code));
     }
 
-    public AnnouncementCreateResponse createGuestAnnouncement(GuestAnnouncementCreateRequest request) {
-        return saveWithGeneratedCode(request.getClientInfo().getContact(),
-                code -> announcementSaverService.saveGuest(request.getAnnouncement(), request.getClientInfo(), code));
+    public AnnouncementCreateResponse createGuestAnnouncement(GuestAnnouncementCreateRequest request, String verifiedPhone) {
+        return saveWithGeneratedCode(
+                code -> announcementSaverService.saveGuest(request.getAnnouncement(), request.getClientInfo(), code, verifiedPhone));
     }
 
-    private AnnouncementCreateResponse saveWithGeneratedCode(
-            String contact, Function<String, AnnouncementCreateResponse> save) {
+    private AnnouncementCreateResponse saveWithGeneratedCode(Function<String, AnnouncementCreateResponse> save) {
 
         for (int attempt = 0; attempt < MAX_RETRY_COUNT; attempt++) {
             try {
-                String code = generateAnnouncementCode(contact);
+                String code = AnnouncementCodeGenerator.next();
                 return save.apply(code);
             } catch (DataIntegrityViolationException e) {
                 if (attempt == MAX_RETRY_COUNT - 1) {
@@ -77,13 +79,6 @@ public class AnnouncementService {
             }
         }
         throw new CustomException(ErrorCode.CODE_GENERATION_FAILED);
-    }
-
-    private String generateAnnouncementCode(String contact) {
-        String digits = contact.replaceAll("[^0-9]", "");
-        char c1 = (char) ('A' + ThreadLocalRandom.current().nextInt(26));
-        char c2 = (char) ('A' + ThreadLocalRandom.current().nextInt(26));
-        return digits + c1 + c2;
     }
 
     public ClientAnnouncementListResponse getClientAnnouncements(Long userId) {
@@ -174,11 +169,11 @@ public class AnnouncementService {
     }
 
     @Transactional
-    public void closeGuestAnnouncement(String announcementCode) {
+    public void closeGuestAnnouncement(String announcementCode, String verifiedPhone) {
         Announcement announcement = announcementRepository.findByAnnouncementCodeWithLock(announcementCode)
                 .orElseThrow(() -> new CustomException(ErrorCode.ANNOUNCEMENT_NOT_FOUND));
 
-        if (!announcement.isGuest()) {
+        if (!announcement.isGuestOwnedBy(verifiedPhone)) {
             throw new CustomException(ErrorCode.ANNOUNCEMENT_FORBIDDEN);
         }
 
@@ -220,12 +215,20 @@ public class AnnouncementService {
         announcement.updateProgressStep(AnnouncementProgressStepEnum.STEP_3_EXPERT_SELECTION);
     }
 
-    public AnnouncementDetailResponse getAnnouncementByCode(String announcementCode) {
+    public AnnouncementDetailResponse getAnnouncementByCode(String announcementCode, String phoneTokenOrNull) {
         Announcement announcement = announcementRepository.findByAnnouncementCode(announcementCode)
                 .orElseThrow(() -> new CustomException(ErrorCode.ANNOUNCEMENT_NOT_FOUND));
+        if (announcement.isGuest() && !announcement.isGuestOwnedBy(jwtUtil.getVerifiedPhone(phoneTokenOrNull))) {
+            throw new CustomException(ErrorCode.ANNOUNCEMENT_FORBIDDEN);
+        }
 
         List<Bid> bids = bidRepository.findAllByAnnouncement(announcement);
         return AnnouncementDetailResponse.from(announcement, bids, buildProfileMap(bids));
     }
 
+    public List<AnnouncementResponse> getGuestAnnouncements(String verifiedPhone) {
+        String digits = PhoneNumbers.normalize(verifiedPhone).orElseThrow();
+        return announcementRepository.findAllGuestByContactDigits(digits).stream()
+                .map(AnnouncementResponse::from).toList();
+    }
 }

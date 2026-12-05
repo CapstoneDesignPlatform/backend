@@ -75,7 +75,7 @@ class ProviderAccountIdentityMigrationMySqlTest {
 
         var latest = Flyway.configure().dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()).load();
         latest.migrate();
-        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("33");
+        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("37");
         latest.migrate(); // Applying the current schema again must be a no-op.
         try (var connection = DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
              var statement = connection.createStatement();

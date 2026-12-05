@@ -8,7 +8,9 @@ import com.capdi.backend.domain.payment.repository.*;
 import com.capdi.backend.domain.payment.util.PaymentProcessingKeys;
 import com.capdi.backend.global.exception.*;
 import jakarta.persistence.*;
+import com.capdi.backend.domain.notification.event.PaymentCompletedEvent;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
 import java.time.Clock;
@@ -24,6 +26,7 @@ public class PaymentExecutionPersistenceService {
     private final PaymentGateway gateway;
     private final EntityManager em;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
     public record Execution(Long user,Long payment,Long attempt,String token,PaymentGateway.Reference reference,
                             PaymentAttemptResponse response,boolean run) { }
 
@@ -110,7 +113,10 @@ public class PaymentExecutionPersistenceService {
             case CANCELED -> PaymentStatus.CANCELED;
             case UNKNOWN -> PaymentStatus.UNKNOWN;
         };
+        boolean wasPaid=p.getStatus()==PaymentStatus.PAID;
         p.recordAttempt(a.getId(),next,clock.instant());
+        if(next==PaymentStatus.PAID && !wasPaid)
+            events.publishEvent(new PaymentCompletedEvent(p.getAnnouncementCode(),p.getAmount()));
         if(next==PaymentStatus.PAID
                 && AnnouncementProgressStepEnum.STEP_3_EXPERT_SELECTION.name().equals(announcement.orElseThrow().progressStep())) {
             if(sources.startDiagnosisAfterPayment(p.getAnnouncementId())!=1)

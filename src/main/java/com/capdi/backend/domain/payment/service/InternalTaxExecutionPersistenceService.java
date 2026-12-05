@@ -146,8 +146,10 @@ public class InternalTaxExecutionPersistenceService {
   var nts=operation.map(o->TaxInvoiceProvider.TransmissionState.valueOf(o.getNtsState().name())).orElse(e.getNtsState());
   var invoice=invoices.findById(e.getInvoiceId()).orElseThrow(this::missing);
   boolean test=operation.map(o->!"PRODUCTION".equals(o.getProviderEnvironment())).orElse(e.isTestIssuance());
-  boolean legal=invoice.isIssued() && !test && "PRODUCTION".equals(invoice.getProviderEnvironment())
-      && nts==TaxInvoiceProvider.TransmissionState.SUCCEEDED;
+  // PortOne's tax-invoice issuance result and NTS transmission result are
+  // separate provider facts. NTS delivery failure must not erase evidence
+  // that the invoice itself was issued; TEST receipts remain non-legal.
+  boolean legal=invoice.isIssued() && !test && "PRODUCTION".equals(invoice.getProviderEnvironment());
   String failure=operation.map(o->"NONE".equals(o.getFailureCode())?null:o.getFailureCode()).orElse(e.getFailureCode());
   int lookup=operation.map(FinancialOperation::getLookupCount).orElse(e.getLookupCount());
   String canonicalState=operation.map(o->o.getState().name()).orElse(e.isDispatched()?"LEGACY_EXECUTION_UNLINKED":"PENDING_EXTERNAL_PROVIDER");

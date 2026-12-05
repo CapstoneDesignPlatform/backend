@@ -3,6 +3,7 @@ package com.capdi.backend.domain.subscription.config;
 import com.capdi.backend.domain.subscription.exception.SubscriptionException;
 import com.capdi.backend.domain.subscription.gateway.SubscriptionPgClient;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import java.math.BigDecimal;
@@ -15,6 +16,7 @@ public class SubscriptionConfig {
 
     @Bean
     @ConditionalOnMissingBean(SubscriptionPgClient.class)
+    @ConditionalOnProperty(prefix = "subscription.portone", name = "enabled", havingValue = "false", matchIfMissing = true)
     SubscriptionPgClient disabledSubscriptionPgClient() {
         return new SubscriptionPgClient() {
             public String provider() { return "DISABLED"; }
