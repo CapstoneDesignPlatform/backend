@@ -23,6 +23,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -171,8 +172,20 @@ public class ExpertFileService {
 
     public Resource downloadFile(Long loginUserId, Long fileId) {
         ExpertProfile expertProfile = getMyExpertProfile(loginUserId);
-        ExpertFile expertFile = getOwnedFile(fileId, expertProfile);
+        return readFile(getOwnedFile(fileId, expertProfile));
+    }
 
+    @PreAuthorize("hasRole('ADMIN')")
+    public AdminFileDownload downloadForAdmin(Long userId, Long fileId) {
+        ExpertFile expertFile = expertFileRepository.findByIdAndExpertProfile_User_Id(fileId, userId)
+                .orElseThrow(() -> new CustomException(ErrorCode.NOT_FOUND));
+        return new AdminFileDownload(expertFile.getOriginalName(), readFile(expertFile));
+    }
+
+    public record AdminFileDownload(String filename, Resource resource) {
+    }
+
+    private Resource readFile(ExpertFile expertFile) {
         try {
             Path filePath = Paths.get(expertFile.getFilePath()).toAbsolutePath().normalize();
             Resource resource = new UrlResource(filePath.toUri());

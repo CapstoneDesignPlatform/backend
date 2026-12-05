@@ -14,7 +14,9 @@ public class AdminExpertSummaryResponse {
 
     private Long userId;
     private Long expertProfileId;
+    private String name;
     private String email;
+    private String phone;
     private String expertField;
     private String verificationStatus;
     private String createdAt;
@@ -23,7 +25,9 @@ public class AdminExpertSummaryResponse {
         return AdminExpertSummaryResponse.builder()
                 .userId(expertProfile.getUser().getId())
                 .expertProfileId(expertProfile.getId())
+                .name(expertProfile.getUser().getName())
                 .email(expertProfile.getUser().getEmail())
+                .phone(expertProfile.getUser().getPhone())
                 .expertField(expertProfile.getSpecialty())
                 .verificationStatus(expertProfile.getVerificationStatus().name())
                 .createdAt(expertProfile.getCreatedAt() != null

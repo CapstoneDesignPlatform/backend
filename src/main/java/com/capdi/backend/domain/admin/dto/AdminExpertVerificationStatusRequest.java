@@ -2,6 +2,7 @@ package com.capdi.backend.domain.admin.dto;
 
 import com.capdi.backend.domain.expert.entity.VerificationStatusEnum;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.Getter;
 
 /**
@@ -18,5 +19,6 @@ public class AdminExpertVerificationStatusRequest {
     /**
      * REJECTED 상태에서 전문가에게 제공할 최신 반려 사유.
      */
+    @Size(max = 500, message = "반려 사유는 500자 이하여야 합니다.")
     private String rejectReason;
 }

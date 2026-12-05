@@ -16,8 +16,10 @@ public class AdminExpertCertificateResponse {
     private Long fileId;
     private String ownerName;
     private String certificateTypeCode;
+    private String certificateName;
     private String certificateNumber;
     private String issueDate;
+    private String expiryDate;
     private String createdAt;
 
     public static AdminExpertCertificateResponse from(ExpertCertificate certificate) {
@@ -29,10 +31,13 @@ public class AdminExpertCertificateResponse {
 
                 .ownerName(certificate.getOwnerName())
                 .certificateTypeCode(String.valueOf(certificate.getCertificateTypeCode()))
+                .certificateName(certificate.getCertificateName())
                 .certificateNumber(certificate.getCertificateNumber())
                 .issueDate(certificate.getIssueDate() != null
                         ? certificate.getIssueDate().toString()
                         : null)
+                .expiryDate(certificate.getExpiryDate() != null ? certificate.getExpiryDate().toString()
+                        : certificate.getExpiredAt() != null ? certificate.getExpiredAt().toString() : null)
                 .createdAt(certificate.getCreatedAt() != null
                         ? certificate.getCreatedAt().toString()
                         : null)

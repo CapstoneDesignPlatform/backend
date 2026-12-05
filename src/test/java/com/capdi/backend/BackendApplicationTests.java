@@ -1,7 +1,41 @@
 package com.capdi.backend;
 
+import com.capdi.backend.domain.announcement.entity.*;
+import com.capdi.backend.domain.announcement.repository.AnnouncementRepository;
+import com.capdi.backend.domain.bid.entity.Bid;
+import com.capdi.backend.domain.bid.repository.BidRepository;
+import com.capdi.backend.domain.client.entity.ClientInfo;
+import com.capdi.backend.domain.client.repository.ClientRepository;
+import com.capdi.backend.domain.expert.entity.*;
+import com.capdi.backend.domain.expert.repository.ExpertCertificateRepository;
+import com.capdi.backend.domain.expert.repository.ExpertFileRepository;
+import com.capdi.backend.domain.expert.repository.ExpertProfileRepository;
+import com.capdi.backend.domain.user.entity.User;
+import com.capdi.backend.domain.user.entity.UserTypeEnum;
+import com.capdi.backend.domain.user.repository.UserRepository;
+import com.capdi.backend.global.jwt.JwtUtil;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.hibernate.dialect.H2Dialect;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.io.ByteArrayInputStream;
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:context-test;MODE=MySQL;DB_CLOSE_DELAY=-1",
@@ -9,12 +43,201 @@ import org.springframework.boot.test.context.SpringBootTest;
         "spring.datasource.username=sa",
         "spring.datasource.password=",
         "spring.flyway.enabled=false",
-        "spring.jpa.hibernate.ddl-auto=none"
+        "spring.jpa.hibernate.ddl-auto=create-drop",
+        "spring.jpa.database-platform=com.capdi.backend.BackendApplicationTests$TestH2Dialect"
 })
-class BackendApplicationTests {
+@AutoConfigureMockMvc
+@Transactional
+public class BackendApplicationTests {
 
-	@Test
-	void contextLoads() {
-	}
+    // JobPost and Inquiry still map placeholder enums to VARCHAR columns in the Flyway schema.
+    public static class TestH2Dialect extends H2Dialect {
+        @Override
+        public String getEnumTypeDeclaration(String name, String[] values) {
+            return values.length == 0 ? "varchar(255)" : super.getEnumTypeDeclaration(name, values);
+        }
+    }
 
+    @Autowired MockMvc mvc;
+    @Autowired JwtUtil jwt;
+    @Autowired UserRepository users;
+    @Autowired ClientRepository clients;
+    @Autowired ExpertProfileRepository experts;
+    @Autowired ExpertFileRepository files;
+    @Autowired ExpertCertificateRepository certificates;
+    @Autowired AnnouncementRepository announcements;
+    @Autowired BidRepository bids;
+
+    @Test
+    void contextLoads() {
+    }
+
+    @Test
+    void adminListsAndWorkbooksUseSameSearchAndStatusFilters() throws Exception {
+        User admin = createUser(UserTypeEnum.ADMIN, "operator");
+        String authorization = bearer(admin);
+        User client = createUser(UserTypeEnum.CLIENT, "target-client");
+        createUser(UserTypeEnum.CLIENT, "other-client");
+        ClientInfo company = clients.save(ClientInfo.builder().user(client)
+                .companyName("Target Industries").representativeName("Representative")
+                .contact("01012345678").email("company@example.test").build());
+        createAnnouncement(company, "CAPDI-SEARCH", AnnouncementProgressStepEnum.STEP_1_REGISTERED);
+        createExpert("target-expert", VerificationStatusEnum.PENDING);
+        createExpert("target-approved", VerificationStatusEnum.APPROVED);
+
+        mvc.perform(get("/admin/experts").param("keyword", " TARGET ").param("status", "PENDING")
+                        .header(HttpHeaders.AUTHORIZATION, authorization))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].name").value("target-expert"));
+        assertWorkbookRow("/admin/excel/experts?keyword=TARGET&status=PENDING", authorization, "target-expert");
+
+        mvc.perform(get("/admin/clients").param("keyword", "INDUSTRIES").header(HttpHeaders.AUTHORIZATION, authorization))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].userId").value(client.getId()));
+        assertWorkbookRow("/admin/excel/clients?keyword=INDUSTRIES", authorization, "target-client");
+        assertWorkbookRow("/admin/excel/clients/" + client.getId(), authorization, "이름");
+
+        mvc.perform(get("/admin/announcements").param("keyword", "industry-not-matched")
+                        .header(HttpHeaders.AUTHORIZATION, authorization))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(0));
+        mvc.perform(get("/admin/announcements").param("keyword", "industries").param("status", "ACTIVE")
+                        .header(HttpHeaders.AUTHORIZATION, authorization))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1));
+        assertWorkbookRow("/admin/excel/announcements?keyword=industries&status=ACTIVE", authorization, "CAPDI-SEARCH");
+
+        mvc.perform(get("/admin/excel/clients").header(HttpHeaders.AUTHORIZATION, bearer(client)))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/admin/excel/clients")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/admin/excel/experts/99999").header(HttpHeaders.AUTHORIZATION, authorization))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void statusChangesAreValidatedAndRecordedOnceWithAuthenticatedAdmin() throws Exception {
+        User admin = createUser(UserTypeEnum.ADMIN, "reviewer");
+        String authorization = bearer(admin);
+        ExpertProfile expert = createExpert("review-subject", VerificationStatusEnum.PENDING);
+        String review = "/admin/experts/" + expert.getUser().getId();
+
+        mvc.perform(patch(review + "/verification-status").header(HttpHeaders.AUTHORIZATION, authorization)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"verificationStatus\":\"REJECTED\"}"))
+                .andExpect(status().isBadRequest());
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(patch(review + "/verification-status").header(HttpHeaders.AUTHORIZATION, authorization)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"verificationStatus\":\"REJECTED\",\"rejectReason\":\"Missing certificate\"}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.rejectedReason").value("Missing certificate"));
+        }
+        mvc.perform(patch(review + "/verification-status").header(HttpHeaders.AUTHORIZATION, authorization)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"verificationStatus\":\"APPROVED\"}"))
+                .andExpect(status().isConflict());
+        mvc.perform(get(review + "/verification-history").header(HttpHeaders.AUTHORIZATION, authorization))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].adminId").value(admin.getId()));
+
+        ClientInfo company = clients.save(ClientInfo.builder().representativeName("Guest").companyName("Company")
+                .businessNumber("123-45-67890").address("Seoul")
+                .contact("01012345678").email("guest@example.test").build());
+        createAnnouncement(company, "CAPDI-CANCEL", AnnouncementProgressStepEnum.STEP_1_REGISTERED);
+        createAnnouncement(company, "CAPDI-STARTED", AnnouncementProgressStepEnum.STEP_4_DIAGNOSIS_STARTED);
+        Announcement closeable = createAnnouncement(company, "CAPDI-CLOSE", AnnouncementProgressStepEnum.STEP_2_BID_CLOSED);
+        Bid bid = bids.save(Bid.create(closeable, expert.getUser(), BigDecimal.TEN));
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(patch("/admin/announcements/CAPDI-CANCEL/status").header(HttpHeaders.AUTHORIZATION, authorization)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"CANCELLED\"}"))
+                    .andExpect(status().isOk());
+        }
+        mvc.perform(get("/admin/announcements/CAPDI-CANCEL/status-history").header(HttpHeaders.AUTHORIZATION, authorization))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].adminId").value(admin.getId()))
+                .andExpect(jsonPath("$.data.content[0].description").value("status: ACTIVE -> CANCELLED"));
+        mvc.perform(patch("/admin/announcements/CAPDI-STARTED/status").header(HttpHeaders.AUTHORIZATION, authorization)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"CANCELLED\"}"))
+                .andExpect(status().isConflict());
+        mvc.perform(patch("/admin/announcements/CAPDI-CLOSE/status").header(HttpHeaders.AUTHORIZATION, authorization)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"CLOSED\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/admin/announcements/CAPDI-CLOSE/status-history").header(HttpHeaders.AUTHORIZATION, authorization))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].description").value("status: ACTIVE -> CLOSED"));
+        mvc.perform(get("/admin/announcements/CAPDI-CLOSE").header(HttpHeaders.AUTHORIZATION, authorization))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.bids[0].expertCompany").value("Expert Company"))
+                .andExpect(jsonPath("$.data.progressStep").value("STEP_3_EXPERT_SELECTION"));
+        bid.select(BigDecimal.TEN);
+        mvc.perform(patch("/admin/announcements/CAPDI-CLOSE/status").header(HttpHeaders.AUTHORIZATION, authorization)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"CANCELLED\"}"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void adminCanDownloadAnExpertsDocumentForTheMatchingProfile(@TempDir Path uploadDir) throws Exception {
+        User admin = createUser(UserTypeEnum.ADMIN, "document-reviewer");
+        ExpertProfile expert = createExpert("document-owner", VerificationStatusEnum.PENDING);
+        ExpertProfile other = createExpert("other-owner", VerificationStatusEnum.PENDING);
+        Path storedFile = Files.writeString(uploadDir.resolve("document.pdf"), "%PDF-test");
+        ExpertFile file = files.save(ExpertFile.builder().expertProfile(expert).originalName("자격증.pdf")
+                .storedName("document.pdf").filePath(storedFile.toString()).fileSize(Files.size(storedFile))
+                .mimeType(MimeTypeEnum.PDF).fileType(FileTypeEnum.CERTIFICATE).build());
+        var certificateType = CertificateTypeCodeEnum.MANAGEMENT_CONSULTANT;
+        LocalDate expiry = LocalDate.of(2030, 5, 1);
+        certificates.save(ExpertCertificate.create(expert, file, certificateType.getLabel(), "CAPDI-001",
+                LocalDate.of(2025, 5, 1), expiry, expert.getUser().getName()));
+
+        String route = "/admin/experts/" + expert.getUser().getId() + "/files/" + file.getId() + "/download";
+        mvc.perform(get(route).header(HttpHeaders.AUTHORIZATION, bearer(admin)))
+                .andExpect(status().isOk()).andExpect(header().exists(HttpHeaders.CONTENT_DISPOSITION))
+                .andExpect(content().bytes(Files.readAllBytes(storedFile)));
+        mvc.perform(get(route).header(HttpHeaders.AUTHORIZATION, bearer(expert.getUser())))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/admin/experts/" + other.getUser().getId() + "/files/" + file.getId() + "/download")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(admin)))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/admin/experts/" + expert.getUser().getId() + "/certificates")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(admin)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].expiryDate").value("2030-05-01"));
+
+        byte[] bytes = mvc.perform(get("/admin/excel/experts/" + expert.getUser().getId())
+                        .header(HttpHeaders.AUTHORIZATION, bearer(admin)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+            assertThat(workbook.getSheetAt(0)).anySatisfy(row -> {
+                assertThat(row.getCell(0).getStringCellValue()).isEqualTo(expert.getUser().getName());
+                assertThat(row.getCell(4).getStringCellValue()).isEqualTo("2030-05-01");
+            });
+        }
+    }
+
+    private void assertWorkbookRow(String route, String authorization, String firstCell) throws Exception {
+        byte[] bytes = mvc.perform(get(route).header(HttpHeaders.AUTHORIZATION, authorization))
+                .andExpect(status().isOk())
+                .andExpect(header().exists(HttpHeaders.CONTENT_DISPOSITION))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andReturn().getResponse().getContentAsByteArray();
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+            assertThat(workbook.getSheetAt(0).getRow(1).getCell(0).getStringCellValue()).isEqualTo(firstCell);
+        }
+    }
+
+    private ExpertProfile createExpert(String name, VerificationStatusEnum verificationStatus) {
+        return experts.save(ExpertProfile.builder().user(createUser(UserTypeEnum.EXPERT, name))
+                .specialty("construction").businessName("Expert Company").experienceYears(3).verificationStatus(verificationStatus)
+                .isVerified(verificationStatus == VerificationStatusEnum.APPROVED).build());
+    }
+
+    private User createUser(UserTypeEnum type, String name) {
+        return users.save(User.builder().userType(type).name(name).email(name + "@example.test")
+                .phone("01012345678").build());
+    }
+
+    private Announcement createAnnouncement(ClientInfo client, String code, AnnouncementProgressStepEnum step) {
+        return announcements.save(Announcement.builder().announcementCode(code).clientInfo(client).user(client.getUser())
+                .industry(IndustryTypeEnum.CONSTRUCTION).purpose(AnnouncementPurposeEnum.REQUIRED_LICENSE)
+                .businessOwnerType(BusinessOwnerTypeEnum.CORPORATION).jobType(JobTypeEnum.LICENSE)
+                .capital(BigDecimal.ONE).progressStep(step).build());
+    }
+
+    private String bearer(User user) {
+        return "Bearer " + jwt.generateToken(user.getId(), user.getUserType());
+    }
 }
