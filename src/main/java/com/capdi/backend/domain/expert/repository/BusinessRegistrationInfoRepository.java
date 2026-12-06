@@ -15,6 +15,8 @@ public interface BusinessRegistrationInfoRepository extends JpaRepository<Busine
 
     List<BusinessRegistrationInfo> findByExpertProfileId(Long expertProfileId);
 
+    java.util.Optional<BusinessRegistrationInfo> findFirstByExpertProfileIdOrderByIdDesc(Long expertProfileId);
+
     @Query("""
             select b from BusinessRegistrationInfo b
             where b.expertProfile.id in :profileIds

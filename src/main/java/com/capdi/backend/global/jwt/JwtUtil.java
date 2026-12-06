@@ -23,7 +23,8 @@ import java.util.Date;
 public class JwtUtil {
 
     static final long SIGNUP_TOKEN_TTL_MS = 600_000;
-    static final long PHONE_TOKEN_TTL_MS = 1_800_000;
+    static final long PHONE_TOKEN_TTL_MS = 7_200_000;
+    private static final long ADMIN_ACCESS_TOKEN_TTL_MS = 7_200_000;
     private static final String PHONE_TYPE = "PHONE";
     private static final String TYPE_CLAIM = "typ";
     private static final String KAKAO_SIGNUP_TYPE = "KAKAO_SIGNUP";
@@ -112,11 +113,12 @@ public class JwtUtil {
     }
 
     public String generateToken(Long userId, UserTypeEnum userType) {
+        long tokenTtlMs = userType == UserTypeEnum.ADMIN ? ADMIN_ACCESS_TOKEN_TTL_MS : expirationMs;
         return Jwts.builder()
                 .subject(String.valueOf(userId))
                 .claim("role", userType.name())
                 .issuedAt(new Date())
-                .expiration(new Date(System.currentTimeMillis() + expirationMs))
+                .expiration(new Date(System.currentTimeMillis() + tokenTtlMs))
                 .signWith(secretKey)
                 .compact();
     }

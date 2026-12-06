@@ -19,7 +19,6 @@ import com.capdi.backend.global.exception.CustomException;
 import com.capdi.backend.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -49,18 +48,21 @@ public class AdminExpertService {
      * 전문가 목록 조회
      * 검색 조건에 맞는 전문가를 페이지네이션으로 조회한다.
      */
-    public Page<AdminExpertSummaryResponse> getExperts(VerificationStatusEnum status, String keyword, Pageable pageable) {
-        Page<ExpertProfile> profiles = expertProfileRepository.findForAdmin(status, keyword, pageable);
+    public List<AdminExpertSummaryResponse> getExperts(VerificationStatusEnum status, String keyword) {
+        List<ExpertProfile> profiles = expertProfileRepository.findAllForAdmin(status, keyword);
         if (profiles.isEmpty()) {
-            return new PageImpl<>(List.of(), pageable, profiles.getTotalElements());
+            return List.of();
         }
-        List<Long> ids = profiles.getContent().stream().map(ExpertProfile::getId).toList();
+        List<Long> ids = profiles.stream().map(ExpertProfile::getId).toList();
         Map<Long, BusinessRegistrationInfo> businesses = businessRegistrationInfoRepository.findLatestForProfiles(ids)
                 .stream().collect(Collectors.toMap(b -> b.getExpertProfile().getId(), Function.identity()));
         Map<Long, List<ExpertCertificate>> certificates = expertCertificateRepository.findByExpertProfileIdInOrderByIdAsc(ids)
                 .stream().collect(Collectors.groupingBy(c -> c.getExpertProfile().getId()));
-        return profiles.map(profile -> AdminExpertSummaryResponse.from(profile, businesses.get(profile.getId()),
-                certificates.getOrDefault(profile.getId(), List.of())));
+        return profiles.stream().map(profile -> AdminExpertSummaryResponse.from(
+                profile,
+                businesses.get(profile.getId()),
+                certificates.getOrDefault(profile.getId(), List.of())))
+                .toList();
     }
 
     /**
@@ -94,12 +96,16 @@ public class AdminExpertService {
     public AdminExpertBusinessInfoResponse getBusinessRegistrationInfo(Long userId) {
         ExpertProfile expertProfile = getExpertProfileByUserId(userId);
         BusinessRegistrationInfo businessInfo =
-                businessRegistrationInfoRepository.findByExpertProfileId(expertProfile.getId())
-                        .stream()
-                        .findFirst()
+                businessRegistrationInfoRepository.findFirstByExpertProfileIdOrderByIdDesc(expertProfile.getId())
                         .orElseThrow(() -> new CustomException(ErrorCode.BUSINESS_REGISTRATION_INFO_NOT_FOUND));
 
-        return AdminExpertBusinessInfoResponse.from(businessInfo);
+        List<AdminExpertCertificateResponse> certificates = expertCertificateRepository
+                .findByExpertProfileIdOrderByCreatedAtDescIdDesc(expertProfile.getId())
+                .stream()
+                .map(AdminExpertCertificateResponse::from)
+                .toList();
+
+        return AdminExpertBusinessInfoResponse.from(expertProfile, businessInfo, certificates);
     }
 
     /**
