@@ -22,9 +22,15 @@ public class AdminAnnouncementDetailResponse {
     private String companyName;
     private String clientName;
     private String clientContact;
+    private String businessNumber;
+    private String address;
+    private String email;
     private String purpose;
     private String industry;
     private String businessOwnerType;
+    private String requiredLicense;
+    private BigDecimal capital;
+    private BigDecimal capitalScale;
     private AnnouncementStatusEnum status;
     private AnnouncementProgressStepEnum progressStep;
     private LocalDateTime createdAt;
@@ -62,9 +68,15 @@ public class AdminAnnouncementDetailResponse {
                 .companyName(announcement.getClientInfo().getCompanyName())
                 .clientName(announcement.getClientInfo().getRepresentativeName())
                 .clientContact(announcement.getClientInfo().getContact())
+                .businessNumber(announcement.getClientInfo().getBusinessNumber())
+                .address(announcement.getClientInfo().getAddress())
+                .email(announcement.isGuest() ? "-" : announcement.getClientInfo().getEmail())
                 .purpose(announcement.getPurpose().name())
                 .industry(announcement.getIndustry().name())
                 .businessOwnerType(announcement.getBusinessOwnerType().name())
+                .requiredLicense(announcement.getRequiredLicense())
+                .capital(announcement.getCapital())
+                .capitalScale(announcement.getCapitalScale())
                 .status(announcement.getStatus())
                 .progressStep(announcement.getProgressStep())
                 .createdAt(announcement.getCreatedAt())

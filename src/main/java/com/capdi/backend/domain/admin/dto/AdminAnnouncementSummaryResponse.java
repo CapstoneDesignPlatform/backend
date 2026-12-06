@@ -16,6 +16,7 @@ public class AdminAnnouncementSummaryResponse {
     private String announcementCode;
     private String companyName;
     private String clientName;
+    private String membershipType;
     private String businessNumber;
     private String clientContact;
     private String purpose;
@@ -31,7 +32,8 @@ public class AdminAnnouncementSummaryResponse {
                 .announcementCode(announcement.getAnnouncementCode())
                 .companyName(announcement.getClientInfo().getCompanyName())
                 .clientName(announcement.getClientInfo().getRepresentativeName())
-                .businessNumber(announcement.getClientInfo().getBusinessNumber())
+                .membershipType(announcement.isGuest() ? "비회원" : "회원")
+                .businessNumber(displayBusinessNumber(announcement.getClientInfo().getBusinessNumber()))
                 .clientContact(announcement.getClientInfo().getContact())
                 .purpose(announcement.getPurpose().name())
                 .industry(announcement.getIndustry().name())
@@ -40,5 +42,9 @@ public class AdminAnnouncementSummaryResponse {
                 .bidCount(bidCount)
                 .createdAt(announcement.getCreatedAt())
                 .build();
+    }
+
+    private static String displayBusinessNumber(String businessNumber) {
+        return businessNumber == null || businessNumber.isBlank() ? "-" : businessNumber;
     }
 }

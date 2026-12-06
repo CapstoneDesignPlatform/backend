@@ -85,12 +85,14 @@ public class AdminClientService {
     }
 
     // 전체 공고 목록 조회 (페이징, 상태 필터)
-    public Page<AdminAnnouncementSummaryResponse> getAnnouncementList(AnnouncementStatusEnum status,
-                                                                       String keyword, Pageable pageable) {
-        Page<Announcement> announcements = announcementRepository.findForAdmin(status, keyword, pageable);
-        Map<Long, Integer> bidCounts = getBidCounts(announcements.getContent());
-        return announcements.map(announcement -> AdminAnnouncementSummaryResponse.from(
-                announcement, bidCounts.getOrDefault(announcement.getId(), 0)));
+    public List<AdminAnnouncementSummaryResponse> getAnnouncementList(AnnouncementStatusEnum status,
+                                                                        String keyword) {
+        List<Announcement> announcements = announcementRepository.findAllForAdmin(status, keyword);
+        Map<Long, Integer> bidCounts = getBidCounts(announcements);
+        return announcements.stream()
+                .map(announcement -> AdminAnnouncementSummaryResponse.from(
+                        announcement, bidCounts.getOrDefault(announcement.getId(), 0)))
+                .toList();
     }
 
     // 공고 상세 조회 (입찰 리스트 포함)

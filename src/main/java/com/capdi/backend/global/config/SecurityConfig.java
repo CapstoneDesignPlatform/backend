@@ -47,7 +47,8 @@ public class SecurityConfig {
                                 "/swagger-ui.html",
                                 "/v3/api-docs/**",
                                 "/actuator/**",
-                                "/admin/login"
+                                "/admin/login",
+                                "/admin/login/otp"
                         ).permitAll()
                         .requestMatchers(HttpMethod.GET, "/experts", "/experts/*").permitAll()
                         .requestMatchers("/admin/**").hasRole("ADMIN")

@@ -10,6 +10,7 @@ import com.capdi.backend.domain.expert.entity.*;
 import com.capdi.backend.domain.expert.repository.ExpertCertificateRepository;
 import com.capdi.backend.domain.expert.repository.ExpertFileRepository;
 import com.capdi.backend.domain.expert.repository.ExpertProfileRepository;
+import com.capdi.backend.domain.expert.repository.BusinessRegistrationInfoRepository;
 import com.capdi.backend.domain.user.entity.User;
 import com.capdi.backend.domain.user.entity.UserTypeEnum;
 import com.capdi.backend.domain.user.repository.UserRepository;
@@ -65,6 +66,7 @@ public class BackendApplicationTests {
     @Autowired ExpertProfileRepository experts;
     @Autowired ExpertFileRepository files;
     @Autowired ExpertCertificateRepository certificates;
+    @Autowired BusinessRegistrationInfoRepository businessRegistrationInfos;
     @Autowired AnnouncementRepository announcements;
     @Autowired BidRepository bids;
 
@@ -80,29 +82,42 @@ public class BackendApplicationTests {
         createUser(UserTypeEnum.CLIENT, "other-client");
         ClientInfo company = clients.save(ClientInfo.builder().user(client)
                 .companyName("Target Industries").representativeName("Representative")
-                .contact("01012345678").email("company@example.test").build());
+                .contact("01012345678").email("company@example.test")
+                .businessNumber("123-45-67890").address("Seoul address").build());
         createAnnouncement(company, "CAPDI-SEARCH", AnnouncementProgressStepEnum.STEP_1_REGISTERED);
         createExpert("target-expert", VerificationStatusEnum.PENDING);
         createExpert("target-approved", VerificationStatusEnum.APPROVED);
 
         mvc.perform(get("/admin/experts").param("keyword", " TARGET ").param("status", "PENDING")
                         .header(HttpHeaders.AUTHORIZATION, authorization))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1))
-                .andExpect(jsonPath("$.data.content[0].name").value("target-expert"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].name").value("target-expert"));
         assertWorkbookRow("/admin/excel/experts?keyword=TARGET&status=PENDING", authorization, "target-expert");
 
         mvc.perform(get("/admin/clients").param("keyword", "INDUSTRIES").header(HttpHeaders.AUTHORIZATION, authorization))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1))
-                .andExpect(jsonPath("$.data.content[0].userId").value(client.getId()));
+                .andExpect(jsonPath("$.data.content[0].userId").value(client.getId()))
+                .andExpect(jsonPath("$.data.content[0].phone").value(client.getPhone()))
+                .andExpect(jsonPath("$.data.content[0].membershipType").value("회원"));
         assertWorkbookRow("/admin/excel/clients?keyword=INDUSTRIES", authorization, "target-client");
         assertWorkbookRow("/admin/excel/clients/" + client.getId(), authorization, "이름");
 
         mvc.perform(get("/admin/announcements").param("keyword", "industry-not-matched")
                         .header(HttpHeaders.AUTHORIZATION, authorization))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(0));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(0));
         mvc.perform(get("/admin/announcements").param("keyword", "industries").param("status", "ACTIVE")
                         .header(HttpHeaders.AUTHORIZATION, authorization))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].membershipType").value("회원"))
+                .andExpect(jsonPath("$.data[0].businessNumber").value("123-45-67890"));
+        mvc.perform(get("/admin/announcements/CAPDI-SEARCH")
+                        .header(HttpHeaders.AUTHORIZATION, authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.requiredLicense").value("세무사"))
+                .andExpect(jsonPath("$.data.capitalScale").value(10))
+                .andExpect(jsonPath("$.data.businessNumber").value("123-45-67890"))
+                .andExpect(jsonPath("$.data.address").value("Seoul address"))
+                .andExpect(jsonPath("$.data.email").value("company@example.test"));
         assertWorkbookRow("/admin/excel/announcements?keyword=industries&status=ACTIVE", authorization, "CAPDI-SEARCH");
 
         mvc.perform(get("/admin/excel/clients").header(HttpHeaders.AUTHORIZATION, bearer(client)))
@@ -187,8 +202,28 @@ public class BackendApplicationTests {
         mvc.perform(get("/admin/experts").param("keyword", "document-owner").param("status", "PENDING")
                         .header(HttpHeaders.AUTHORIZATION, bearer(admin)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.totalElements").value(1))
-                .andExpect(jsonPath("$.data.content[0].certificates[0].fileId").value(file.getId()));
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].certificates[0].fileId").value(file.getId()));
+
+        Path businessFilePath = Files.writeString(uploadDir.resolve("business-registration.pdf"), "%PDF-test");
+        ExpertFile businessFile = files.save(ExpertFile.builder().expertProfile(expert)
+                .originalName("사업자등록증.pdf").storedName("business-registration.pdf")
+                .filePath(businessFilePath.toString()).fileSize(Files.size(businessFilePath))
+                .mimeType(MimeTypeEnum.PDF).fileType(FileTypeEnum.BUSINESS_REGISTRATION).build());
+        businessRegistrationInfos.save(BusinessRegistrationInfo.builder().expertProfile(expert).file(businessFile)
+                .businessNumber("987-65-43210").representativeName("대표자")
+                .companyName("전문가 업체").openingDate(LocalDate.of(2020, 1, 2)).build());
+
+        mvc.perform(get("/admin/experts/" + expert.getUser().getId() + "/business-registration-info")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(admin)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.userId").value(expert.getUser().getId()))
+                .andExpect(jsonPath("$.data.name").value("document-owner"))
+                .andExpect(jsonPath("$.data.expertField").value("construction"))
+                .andExpect(jsonPath("$.data.certificates.length()").value(1))
+                .andExpect(jsonPath("$.data.fileName").value("사업자등록증.pdf"))
+                .andExpect(jsonPath("$.data.businessNumber").value("987-65-43210"))
+                .andExpect(jsonPath("$.data.openingDate").value("2020-01-02"));
 
         String route = "/admin/experts/" + expert.getUser().getId() + "/files/" + file.getId() + "/download";
         mvc.perform(get(route).header(HttpHeaders.AUTHORIZATION, bearer(admin)))
@@ -241,7 +276,8 @@ public class BackendApplicationTests {
         return announcements.save(Announcement.builder().announcementCode(code).clientInfo(client).user(client.getUser())
                 .industry(IndustryTypeEnum.CONSTRUCTION).purpose(AnnouncementPurposeEnum.REQUIRED_LICENSE)
                 .businessOwnerType(BusinessOwnerTypeEnum.CORPORATION).jobType(JobTypeEnum.LICENSE)
-                .capital(BigDecimal.ONE).progressStep(step).build());
+                .capital(BigDecimal.ONE).capitalScale(BigDecimal.TEN).requiredLicense("세무사")
+                .progressStep(step).build());
     }
 
     private String bearer(User user) {

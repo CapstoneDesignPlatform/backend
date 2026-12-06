@@ -1,42 +1,112 @@
 package com.capdi.backend.domain.admin.dto;
 
 import com.capdi.backend.domain.expert.entity.BusinessRegistrationInfo;
+import com.capdi.backend.domain.expert.entity.ExpertFile;
+import com.capdi.backend.domain.expert.entity.ExpertProfile;
 import lombok.Builder;
 import lombok.Getter;
 
-/**
- * 관리자 전문가 사업자등록 정보 조회 응답 DTO
- * 전문가 검증 시 사업자번호, 대표자명, 상호명,
- * 첨부 파일 정보를 확인하기 위해 사용한다.
- */
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+
+/** Admin view combining expert profile and its latest business registration information. */
 @Getter
 @Builder
 public class AdminExpertBusinessInfoResponse {
 
+    private Long userId;
+    private Long expertProfileId;
+    private String name;
+    private String email;
+    private String phone;
+    private String expertField;
+    private String businessName;
+    private String membershipGrade;
+    private Integer experienceYears;
+    private String portfolioDescription;
+    private Boolean isVerified;
+    private String verificationStatus;
+    private String rejectedReason;
+    private Integer selectedCount;
+    private LocalDateTime appliedAt;
+    private LocalDateTime reviewedAt;
+    private LocalDateTime verifiedAt;
+    private String expertCreatedAt;
+    private String expertUpdatedAt;
+    private List<AdminExpertCertificateResponse> certificates;
+
     private Long businessRegistrationInfoId;
     private Long fileId;
+    private String fileName;
+    private Long fileSize;
+    private String fileMimeType;
+    private String fileVerificationStatus;
+    private String fileRejectReason;
+    private String ocrStatus;
+    private String ocrErrorCode;
+    private Long ocrRevision;
+    private LocalDateTime ocrStartedAt;
+    private LocalDateTime ocrFinishedAt;
     private String businessNumber;
     private String representativeName;
     private String companyName;
+    private LocalDate openingDate;
+    private Long inputRevision;
+    private Long confirmedInputRevision;
+    private Long confirmedFileId;
+    private Long confirmedOcrRevision;
+    private Boolean confirmationCurrent;
     private String createdAt;
     private String updatedAt;
 
-    public static AdminExpertBusinessInfoResponse from(BusinessRegistrationInfo businessInfo) {
+    public static AdminExpertBusinessInfoResponse from(ExpertProfile profile, BusinessRegistrationInfo businessInfo,
+                                                       List<AdminExpertCertificateResponse> certificates) {
+        ExpertFile file = businessInfo.getFile();
         return AdminExpertBusinessInfoResponse.builder()
+                .userId(profile.getUser().getId())
+                .expertProfileId(profile.getId())
+                .name(profile.getUser().getName())
+                .email(profile.getUser().getEmail())
+                .phone(profile.getUser().getPhone())
+                .expertField(profile.getSpecialty())
+                .businessName(profile.getBusinessName())
+                .membershipGrade(profile.getMembershipGrade().name())
+                .experienceYears(profile.getExperienceYears())
+                .portfolioDescription(profile.getPortfolioDescription())
+                .isVerified(profile.getIsVerified())
+                .verificationStatus(profile.getVerificationStatus().name())
+                .rejectedReason(profile.getRejectedReason())
+                .selectedCount(profile.getSelectedCount())
+                .appliedAt(profile.getAppliedAt())
+                .reviewedAt(profile.getReviewedAt())
+                .verifiedAt(profile.getVerifiedAt())
+                .expertCreatedAt(profile.getCreatedAt() != null ? profile.getCreatedAt().toString() : null)
+                .expertUpdatedAt(profile.getUpdatedAt() != null ? profile.getUpdatedAt().toString() : null)
+                .certificates(certificates)
                 .businessRegistrationInfoId(businessInfo.getId())
-
-                // 사업자등록증 파일 다운로드를 위해 files.id를 함께 내려준다.
-                .fileId(businessInfo.getFile().getId())
-
+                .fileId(file.getId())
+                .fileName(file.getOriginalName())
+                .fileSize(file.getFileSize())
+                .fileMimeType(file.getMimeType().name())
+                .fileVerificationStatus(file.getVerificationStatus().name())
+                .fileRejectReason(file.getRejectReason())
+                .ocrStatus(file.getOcrStatus().name())
+                .ocrErrorCode(file.getOcrErrorCode())
+                .ocrRevision(file.getOcrRevision())
+                .ocrStartedAt(file.getOcrStartedAt())
+                .ocrFinishedAt(file.getOcrFinishedAt())
                 .businessNumber(businessInfo.getBusinessNumber())
                 .representativeName(businessInfo.getRepresentativeName())
                 .companyName(businessInfo.getCompanyName())
-                .createdAt(businessInfo.getCreatedAt() != null
-                        ? businessInfo.getCreatedAt().toString()
-                        : null)
-                .updatedAt(businessInfo.getUpdatedAt() != null
-                        ? businessInfo.getUpdatedAt().toString()
-                        : null)
+                .openingDate(businessInfo.getOpeningDate())
+                .inputRevision(businessInfo.getInputRevision())
+                .confirmedInputRevision(businessInfo.getConfirmedInputRevision())
+                .confirmedFileId(businessInfo.getConfirmedFileId())
+                .confirmedOcrRevision(businessInfo.getConfirmedOcrRevision())
+                .confirmationCurrent(businessInfo.isConfirmedFor(file.getId(), file.getOcrRevision()))
+                .createdAt(businessInfo.getCreatedAt() != null ? businessInfo.getCreatedAt().toString() : null)
+                .updatedAt(businessInfo.getUpdatedAt() != null ? businessInfo.getUpdatedAt().toString() : null)
                 .build();
     }
 }

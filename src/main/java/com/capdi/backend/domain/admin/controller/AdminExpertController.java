@@ -49,13 +49,12 @@ public class AdminExpertController {
     @GetMapping
     @Operation(summary = "전문가 목록 조회", description = "관리자 페이지에서 전문가 목록을 조회한다.")
 
-    public ResponseEntity<ApiResponse<Page<AdminExpertSummaryResponse>>> getExperts(
+    public ResponseEntity<ApiResponse<List<AdminExpertSummaryResponse>>> getExperts(
             @RequestParam(required = false) VerificationStatusEnum status,
-            @RequestParam(required = false) String keyword,
-            @ParameterObject @PageableDefault(size = 20, sort = {"createdAt", "id"}, direction = Sort.Direction.DESC) Pageable pageable
+            @RequestParam(required = false) String keyword
     ) {
         return ResponseEntity.ok(
-                ApiResponse.ok("전문가 목록 조회에 성공했습니다.", adminExpertService.getExperts(status, keyword, pageable))
+                ApiResponse.ok("전문가 목록 조회에 성공했습니다.", adminExpertService.getExperts(status, keyword))
         );
     }
 

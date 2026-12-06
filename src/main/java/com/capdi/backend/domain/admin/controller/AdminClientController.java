@@ -53,12 +53,11 @@ public class AdminClientController {
 
     // 전체 공고 목록 조회
     @GetMapping("/announcements")
-    public ResponseEntity<ApiResponse<Page<AdminAnnouncementSummaryResponse>>> getAnnouncementList(
+    public ResponseEntity<ApiResponse<List<AdminAnnouncementSummaryResponse>>> getAnnouncementList(
             @RequestParam(required = false) AnnouncementStatusEnum status,
-            @RequestParam(required = false) String keyword,
-            @ParameterObject @PageableDefault(size = 20, sort = {"createdAt", "id"}, direction = Sort.Direction.DESC) Pageable pageable
+            @RequestParam(required = false) String keyword
     ) {
-        return ResponseEntity.ok(ApiResponse.ok("공고 목록 조회 성공", adminClientService.getAnnouncementList(status, keyword, pageable)));
+        return ResponseEntity.ok(ApiResponse.ok("공고 목록 조회 성공", adminClientService.getAnnouncementList(status, keyword)));
     }
 
     // 공고 상세 조회 (입찰 리스트 포함)

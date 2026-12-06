@@ -66,6 +66,7 @@ public enum ErrorCode {
     INVALID_TOKEN(HttpStatus.UNAUTHORIZED, "유효하지 않은 토큰입니다."),
     EXPIRED_TOKEN(HttpStatus.UNAUTHORIZED, "만료된 토큰입니다."),
     PHONE_TOKEN_INVALID(HttpStatus.UNAUTHORIZED, "휴대폰 인증이 필요합니다."),
+    ADMIN_MFA_CHALLENGE_INVALID(HttpStatus.UNAUTHORIZED, "관리자 OTP 인증이 필요하거나 challenge가 만료되었습니다."),
     REFRESH_TOKEN_NOT_FOUND(HttpStatus.UNAUTHORIZED, "리프레시 토큰을 찾을 수 없습니다."),
     REFRESH_TOKEN_EXPIRED(HttpStatus.UNAUTHORIZED, "리프레시 토큰이 만료되었습니다."),
 
