@@ -1,6 +1,7 @@
 package com.capdi.backend.domain.expert.repository;
 
 import com.capdi.backend.domain.expert.entity.ExpertProfile;
+import com.capdi.backend.domain.expert.entity.MembershipGradeEnum;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.domain.Page;
@@ -23,6 +24,11 @@ public interface ExpertProfileRepository extends JpaRepository<ExpertProfile, Lo
 
     Optional<ExpertProfile> findByUserId(Long userId);
     List<ExpertProfile> findByUserIdIn(Collection<Long> userIds);
+
+    @EntityGraph(attributePaths = "user")
+    List<ExpertProfile> findAllByMembershipGradeInAndVerificationStatusAndIsVerifiedTrue(
+            Collection<MembershipGradeEnum> membershipGrades,
+            VerificationStatusEnum verificationStatus);
 
     @Modifying(flushAutomatically = true)
     @Query("UPDATE ExpertProfile p SET p.selectedCount = p.selectedCount + 1, p.updatedAt = :updatedAt " +

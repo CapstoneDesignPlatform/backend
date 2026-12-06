@@ -18,6 +18,7 @@ import com.capdi.backend.domain.user.repository.UserRepository;
 import com.capdi.backend.global.exception.CustomException;
 import com.capdi.backend.global.exception.ErrorCode;
 import com.capdi.backend.global.jwt.JwtUtil;
+import com.capdi.backend.global.util.PhoneNumbers;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -49,6 +50,7 @@ public class AuthService {
     @Transactional
     public void signup(SignupRequest request) {
         String businessName = validateSignupRole(request.getUserType(), request.getBusinessName());
+        String phone = verifiedSignupPhone(request.getUserType(), request.getPhone(), request.getPhoneToken());
         String email = request.getEmail().toLowerCase();
         if (userRepository.existsByEmail(email)) {
             throw new CustomException(ErrorCode.EMAIL_ALREADY_EXISTS);
@@ -58,7 +60,7 @@ public class AuthService {
                 .userType(request.getUserType())
                 .name(request.getName())
                 .email(email)
-                .phone(request.getPhone())
+                .phone(phone)
                 .password(passwordEncoder.encode(request.getPassword()))
                 .build();
         User savedUser = userRepository.save(user);
@@ -149,6 +151,7 @@ public class AuthService {
     public AuthTokens kakaoSignup(KakaoSignupRequest request) {
         String kakaoId = jwtUtil.getKakaoIdFromSignupToken(request.signupToken());
         String businessName = validateSignupRole(request.userType(), request.businessName());
+        String phone = verifiedSignupPhone(request.userType(), request.phone(), request.phoneToken());
         if (userRepository.existsBySocialProviderAndSocialId(SocialProviderEnum.KAKAO, kakaoId)) {
             throw new CustomException(ErrorCode.SOCIAL_ACCOUNT_ALREADY_EXISTS);
         }
@@ -163,7 +166,7 @@ public class AuthService {
                     .userType(request.userType())
                     .name(request.name())
                     .email(email)
-                    .phone(request.phone())
+                    .phone(phone)
                     .socialProvider(SocialProviderEnum.KAKAO)
                     .socialId(kakaoId)
                     .build());
@@ -183,6 +186,20 @@ public class AuthService {
     }
 
     // ADMIN 가입 차단, EXPERT 업체명 필수. EXPERT면 trim한 업체명을 돌려준다.
+    private String verifiedSignupPhone(UserTypeEnum userType, String phone, String phoneToken) {
+        if (userType != UserTypeEnum.EXPERT) {
+            return phone;
+        }
+
+        String verifiedPhone = jwtUtil.getVerifiedPhone(phoneToken);
+        String normalizedPhone = PhoneNumbers.normalize(phone)
+                .orElseThrow(() -> new CustomException(ErrorCode.INVALID_PHONE_NUMBER));
+        if (!verifiedPhone.equals(normalizedPhone)) {
+            throw new CustomException(ErrorCode.PHONE_TOKEN_INVALID);
+        }
+        return verifiedPhone;
+    }
+
     private String validateSignupRole(UserTypeEnum userType, String businessName) {
         if (userType == UserTypeEnum.ADMIN) {
             throw new CustomException(ErrorCode.INVALID_SIGNUP_ROLE);

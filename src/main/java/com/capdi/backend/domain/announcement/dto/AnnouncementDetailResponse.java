@@ -113,6 +113,9 @@ public class AnnouncementDetailResponse {
         @JsonProperty("bid_id")
         private Long bidId;
 
+        @JsonProperty("expert_id")
+        private Long expertId;
+
         @JsonProperty("expert_name")
         private String expertName;
 
@@ -134,6 +137,7 @@ public class AnnouncementDetailResponse {
         public static BidDto from(Bid bid, ExpertProfile profile, boolean includeContact) {
             return BidDto.builder()
                     .bidId(bid.getId())
+                    .expertId(profile != null ? profile.getId() : null)
                     .expertName(bid.getExpertUser().getName())
                     .businessName(profile != null ? profile.getBusinessName() : null)
                     .bidAmount(bid.getBidAmount())

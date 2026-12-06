@@ -92,7 +92,8 @@ class AuthServiceTokenRegressionTest {
 
         AuthTokens result = service.kakaoSignup(new KakaoSignupRequest(
                 jwt.generateKakaoSignupToken("new-kakao"), UserTypeEnum.EXPERT,
-                "Expert", "EXPERT@example.test", "01000000000", " Company "));
+                "Expert", "EXPERT@example.test", "01000000000", " Company ",
+                jwt.generatePhoneToken("01000000000")));
 
         ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
         verify(users).saveAndFlush(saved.capture());
@@ -102,6 +103,89 @@ class AuthServiceTokenRegressionTest {
         assertThat(saved.getValue().getPassword()).isNull();
         verify(profiles).createDefaultProfile(expert, "Company");
         assertIssuedTokens(result.accessToken(), result.refreshToken());
+    }
+
+    @Test
+    void expertSignupRejectsMissingPhoneTokenBeforeSavingUser() {
+        SignupRequest request = signupRequest(UserTypeEnum.EXPERT, "01012345678", null);
+
+        CustomException failure = catchThrowableOfType(() -> service.signup(request), CustomException.class);
+
+        assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.PHONE_TOKEN_INVALID);
+        verifyNoInteractions(users, profiles);
+    }
+
+    @Test
+    void expertSignupRejectsPhoneTokenForDifferentNumber() {
+        SignupRequest request = signupRequest(UserTypeEnum.EXPERT, "01012345678",
+                jwt.generatePhoneToken("01012345679"));
+
+        CustomException failure = catchThrowableOfType(() -> service.signup(request), CustomException.class);
+
+        assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.PHONE_TOKEN_INVALID);
+        verifyNoInteractions(users, profiles);
+    }
+
+    @Test
+    void expertSignupStoresTheVerifiedPhoneNumber() {
+        when(users.existsByEmail("expert@example.test")).thenReturn(false);
+        when(passwords.encode("Synthetic52!Password")).thenReturn("encoded");
+        when(users.save(any(User.class))).thenReturn(expert);
+        SignupRequest request = signupRequest(UserTypeEnum.EXPERT, "01012345678",
+                jwt.generatePhoneToken("01012345678"));
+
+        service.signup(request);
+
+        ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
+        verify(users).save(saved.capture());
+        assertThat(saved.getValue().getPhone()).isEqualTo("01012345678");
+        verify(profiles).createDefaultProfile(expert, "Synthetic Company");
+    }
+
+    @Test
+    void clientSignupDoesNotRequirePhoneToken() {
+        User client = User.builder().id(73L).userType(UserTypeEnum.CLIENT).build();
+        when(users.existsByEmail("client@example.test")).thenReturn(false);
+        when(passwords.encode("Synthetic52!Password")).thenReturn("encoded");
+        when(users.save(any(User.class))).thenReturn(client);
+        SignupRequest request = signupRequest(UserTypeEnum.CLIENT, "01012345678", null,
+                "client@example.test", null);
+
+        service.signup(request);
+
+        ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
+        verify(users).save(saved.capture());
+        assertThat(saved.getValue().getPhone()).isEqualTo("01012345678");
+        verifyNoInteractions(profiles);
+    }
+
+    @Test
+    void kakaoExpertSignupRejectsPhoneTokenForDifferentNumber() {
+        KakaoSignupRequest request = new KakaoSignupRequest(jwt.generateKakaoSignupToken("new-kakao"),
+                UserTypeEnum.EXPERT, "Expert", "expert@example.test", "01000000000", "Company",
+                jwt.generatePhoneToken("01000000001"));
+
+        CustomException failure = catchThrowableOfType(() -> service.kakaoSignup(request), CustomException.class);
+
+        assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.PHONE_TOKEN_INVALID);
+        verifyNoInteractions(users, profiles);
+    }
+
+    private SignupRequest signupRequest(UserTypeEnum type, String phone, String phoneToken) {
+        return signupRequest(type, phone, phoneToken, "expert@example.test", "Synthetic Company");
+    }
+
+    private SignupRequest signupRequest(UserTypeEnum type, String phone, String phoneToken,
+                                        String email, String businessName) {
+        Map<String, Object> values = new java.util.HashMap<>();
+        values.put("userType", type);
+        values.put("name", "Synthetic Expert");
+        values.put("email", email);
+        values.put("phone", phone);
+        values.put("phoneToken", phoneToken);
+        values.put("password", "Synthetic52!Password");
+        values.put("businessName", businessName);
+        return new ObjectMapper().convertValue(values, SignupRequest.class);
     }
 
     @Test

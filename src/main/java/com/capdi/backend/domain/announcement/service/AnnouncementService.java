@@ -180,6 +180,42 @@ public class AnnouncementService {
     }
 
     @Transactional
+    public void startDiagnosisForTest(Long userId, String announcementCode) {
+        Announcement announcement = announcementRepository.findByAnnouncementCodeWithLock(announcementCode)
+                .orElseThrow(() -> new CustomException(ErrorCode.ANNOUNCEMENT_NOT_FOUND));
+        if (!announcement.isOwnedBy(userId)) {
+            throw new CustomException(ErrorCode.ANNOUNCEMENT_FORBIDDEN);
+        }
+        advanceToDiagnosisForTest(announcement);
+    }
+
+    @Transactional
+    public void startGuestDiagnosisForTest(String announcementCode, String verifiedPhone) {
+        Announcement announcement = announcementRepository.findByAnnouncementCodeWithLock(announcementCode)
+                .orElseThrow(() -> new CustomException(ErrorCode.ANNOUNCEMENT_NOT_FOUND));
+        if (!announcement.isGuestOwnedBy(verifiedPhone)) {
+            throw new CustomException(ErrorCode.ANNOUNCEMENT_FORBIDDEN);
+        }
+        advanceToDiagnosisForTest(announcement);
+    }
+
+    private void advanceToDiagnosisForTest(Announcement announcement) {
+        if (announcement.getStatus() != AnnouncementStatusEnum.CLOSED
+                || announcement.getProgressStep() != AnnouncementProgressStepEnum.STEP_3_EXPERT_SELECTION) {
+            throw new CustomException(ErrorCode.ANNOUNCEMENT_NOT_IN_SELECTION_STEP);
+        }
+
+        long selectedBidCount = bidRepository.findAllByAnnouncementWithLock(announcement).stream()
+                .filter(bid -> bid.getStatus() == BidStatusEnum.SELECTED)
+                .count();
+        if (selectedBidCount != 1) {
+            throw new CustomException(ErrorCode.PAYMENT_NOT_ELIGIBLE);
+        }
+
+        announcement.updateProgressStep(AnnouncementProgressStepEnum.STEP_4_DIAGNOSIS_STARTED);
+    }
+
+    @Transactional
     public void closeAnnouncementAsAdmin(String announcementCode) {
         Announcement announcement = announcementRepository
                 .findByAnnouncementCodeWithLock(announcementCode)

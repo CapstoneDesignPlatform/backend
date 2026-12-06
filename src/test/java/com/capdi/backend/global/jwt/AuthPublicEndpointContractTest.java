@@ -67,12 +67,14 @@ class AuthPublicEndpointContractTest {
     Map<String,Object> signup(){
         var body=new HashMap<String,Object>();body.put("userType","EXPERT");body.put("name","Synthetic Contract Expert");
         body.put("email","contract52@example.test");body.put("phone","01000000000");
+        body.put("phoneToken","opaque-phone-token");
         body.put("password","Synthetic52!Password");body.put("businessName","Synthetic Company");return body;
     }
     @Test void signupWithoutAuthorizationReachesControllerAndReturns201() throws Exception {
         var result=send("/auth/signup",signup());assertThat(result.getResponse().getStatus()).isEqualTo(201);
         var capture=org.mockito.ArgumentCaptor.forClass(SignupRequest.class);verify(service).signup(capture.capture());
         assertThat(capture.getValue().getUserType()).isEqualTo(UserTypeEnum.EXPERT);
+        assertThat(capture.getValue().getPhoneToken()).isEqualTo("opaque-phone-token");
         assertThat(mapper.readTree(result.getResponse().getContentAsString()).path("success").asBoolean()).isTrue();
     }
     @Test void loginWithoutAuthorizationUsesExactDtoAndResponseFields() throws Exception {
