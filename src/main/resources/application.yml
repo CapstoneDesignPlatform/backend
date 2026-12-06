@@ -33,6 +33,7 @@ nhn:
     sender-key: ${NHN_ALIMTALK_SENDER_KEY:}
     template-code: ${NHN_ALIMTALK_TEMPLATE_CODE:}
     template-approved: ${NHN_ALIMTALK_TEMPLATE_APPROVED:false}
+    expert-new-request-enabled: ${NHN_ALIMTALK_EXPERT_NEW_REQUEST_ENABLED:false}
     connect-timeout: ${NHN_ALIMTALK_CONNECT_TIMEOUT:3s}
     read-timeout: ${NHN_ALIMTALK_READ_TIMEOUT:10s}
     daily-limit: ${NHN_ALIMTALK_DAILY_LIMIT:500}
@@ -43,6 +44,7 @@ nhn:
       bid-received: BID_RECEIVED
       ann-open-reminder: ANN_OPEN_REMINDER
       payment-completed: PAYMENT_COMPLETED
+      expert-new-request: ${NHN_ALIMTALK_EXPERT_NEW_REQUEST_TEMPLATE_CODE:EXPERT_NEW_REQUEST}
 
 subscription:
   billing-key-encryption-key: ${SUBSCRIPTION_BILLING_KEY_ENCRYPTION_KEY:}

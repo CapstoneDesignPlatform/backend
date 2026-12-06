@@ -1,7 +1,12 @@
 package com.capdi.backend.domain.notification.listener;
 
 import com.capdi.backend.domain.announcement.entity.Announcement;
+import com.capdi.backend.domain.announcement.entity.AnnouncementStatusEnum;
 import com.capdi.backend.domain.announcement.repository.AnnouncementRepository;
+import com.capdi.backend.domain.expert.entity.ExpertProfile;
+import com.capdi.backend.domain.expert.entity.MembershipGradeEnum;
+import com.capdi.backend.domain.expert.entity.VerificationStatusEnum;
+import com.capdi.backend.domain.expert.repository.ExpertProfileRepository;
 import com.capdi.backend.domain.notification.config.AlimTalkProperties;
 import com.capdi.backend.domain.notification.event.AnnouncementCreatedEvent;
 import com.capdi.backend.domain.notification.event.BidArrivedEvent;
@@ -16,11 +21,15 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.util.StringUtils;
 
 import java.text.NumberFormat;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.HashSet;
+import java.util.List;
 
 @Slf4j
 @Component
@@ -28,6 +37,7 @@ import java.util.Optional;
 public class ProgressNotificationListener {
 
 	private final AnnouncementRepository announcementRepository;
+	private final ExpertProfileRepository expertProfileRepository;
 	private final AlimTalkSender sender;
 	private final AlimTalkProperties properties;
 
@@ -42,6 +52,55 @@ public class ProgressNotificationListener {
 	@Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
 	public void onCreated(AnnouncementCreatedEvent event) {
 		notify(event.announcementCode(), properties.templates().annCreated(), null);
+		notifyEligibleExperts(event.announcementCode());
+	}
+
+	private void notifyEligibleExperts(String announcementCode) {
+		if (!properties.expertNewRequestEnabled()) {
+			log.info("전문가 신규 의뢰 알림 생략: 발송 비활성화 code={}", announcementCode);
+			return;
+		}
+
+		String templateCode = properties.templates().expertNewRequest();
+		if (!StringUtils.hasText(templateCode)) {
+			log.info("전문가 신규 의뢰 알림 생략: 템플릿 코드 미설정 code={}", announcementCode);
+			return;
+		}
+
+		Optional<Announcement> found = announcementRepository.findByAnnouncementCode(announcementCode);
+		if (found.isEmpty()) {
+			log.info("전문가 신규 의뢰 알림 생략: 공고 없음 code={}", announcementCode);
+			return;
+		}
+
+		Announcement announcement = found.get();
+		if (announcement.getStatus() != AnnouncementStatusEnum.ACTIVE) {
+			return;
+		}
+
+		Optional<String> requesterPhone = recipientOf(announcement);
+		Set<String> sentPhones = new HashSet<>();
+		List<ExpertProfile> profiles = expertProfileRepository
+				.findAllByMembershipGradeInAndVerificationStatusAndIsVerifiedTrue(
+						List.of(MembershipGradeEnum.SPECIAL, MembershipGradeEnum.PREMIUM),
+						VerificationStatusEnum.APPROVED);
+
+		for (ExpertProfile profile : profiles) {
+			Optional<String> expertPhone = PhoneNumbers.normalize(profile.getUser().getPhone());
+			if (expertPhone.isEmpty()
+					|| requesterPhone.filter(expertPhone.get()::equals).isPresent()
+					|| !sentPhones.add(expertPhone.get())) {
+				continue;
+			}
+
+			try {
+				sender.send(templateCode, expertPhone.get(),
+						Map.of("의뢰항목", announcement.getDisplayTitle()));
+			} catch (RuntimeException e) {
+				log.warn("전문가 신규 의뢰 알림 발송 실패 code={} expertProfileId={}",
+						announcementCode, profile.getId(), e);
+			}
+		}
 	}
 
 	@Async

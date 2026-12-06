@@ -25,5 +25,12 @@ public record KakaoSignupRequest(
         String phone,
 
         @Size(max = 100, message = "업체명은 100자 이하로 입력해주세요.")
-        String businessName
-) {}
+        String businessName,
+
+        String phoneToken
+) {
+    public KakaoSignupRequest(String signupToken, UserTypeEnum userType, String name, String email,
+                              String phone, String businessName) {
+        this(signupToken, userType, name, email, phone, businessName, null);
+    }
+}
