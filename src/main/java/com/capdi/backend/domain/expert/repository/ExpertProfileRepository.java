@@ -49,6 +49,20 @@ public interface ExpertProfileRepository extends JpaRepository<ExpertProfile, Lo
     Page<ExpertProfile> findForAdmin(@Param("status") VerificationStatusEnum status,
                                      @Param("keyword") String keyword, Pageable pageable);
 
+    @EntityGraph(attributePaths = "user")
+    @Query("""
+            select p from ExpertProfile p join p.user u
+            where (:status is null or p.verificationStatus = :status)
+              and (:keyword is null or trim(:keyword) = ''
+                or lower(u.name) like lower(concat('%', trim(:keyword), '%'))
+                or lower(u.email) like lower(concat('%', trim(:keyword), '%'))
+                or lower(u.phone) like lower(concat('%', trim(:keyword), '%'))
+                or lower(p.specialty) like lower(concat('%', trim(:keyword), '%')))
+            order by p.createdAt desc, p.id desc
+            """)
+    List<ExpertProfile> findAllForAdmin(@Param("status") VerificationStatusEnum status,
+                                         @Param("keyword") String keyword);
+
     @Modifying(flushAutomatically = true)
     @Query("UPDATE ExpertProfile p SET p.selectedCount = p.selectedCount + 1, p.updatedAt = :updatedAt " +
             "WHERE p.id = :profileId AND p.verificationStatus = :approved")

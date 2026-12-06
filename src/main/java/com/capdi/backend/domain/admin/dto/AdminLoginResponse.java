@@ -7,13 +7,30 @@ import lombok.Getter;
 @Builder
 public class AdminLoginResponse {
 
-    private String accessToken;
+    private String status;
     private String name;
+    private String challengeToken;
+    private String otpAuthUri;
+    private Long expiresIn;
+    private String accessToken;
 
-    public static AdminLoginResponse of(String accessToken, String name) {
+    public static AdminLoginResponse challenge(String status, String name, String challengeToken,
+                                               String otpAuthUri, long expiresIn) {
         return AdminLoginResponse.builder()
-                .accessToken(accessToken)
+                .status(status)
                 .name(name)
+                .challengeToken(challengeToken)
+                .otpAuthUri(otpAuthUri)
+                .expiresIn(expiresIn)
+                .build();
+    }
+
+    public static AdminLoginResponse authenticated(String name, String accessToken, long expiresIn) {
+        return AdminLoginResponse.builder()
+                .status("AUTHENTICATED")
+                .name(name)
+                .accessToken(accessToken)
+                .expiresIn(expiresIn)
                 .build();
     }
 }

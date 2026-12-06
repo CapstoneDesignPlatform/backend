@@ -30,7 +30,7 @@ public class PhoneVerificationController {
     }
 
     @PostMapping("/verify")
-    @Operation(summary = "휴대폰 인증번호 확인", description = "성공 시 phoneToken(30분) 반환. 비회원 API에 X-Phone-Token 헤더로 전달")
+    @Operation(summary = "휴대폰 인증번호 확인", description = "성공 시 phoneToken(2시간) 반환. 비회원 API에 X-Phone-Token 헤더로 전달")
     public ResponseEntity<ApiResponse<PhoneVerifyResponse>> verify(@Valid @RequestBody PhoneVerifyRequest request) {
         return ResponseEntity.ok(ApiResponse.ok("휴대폰 인증 성공.", service.verify(request.phone(), request.code())));
     }

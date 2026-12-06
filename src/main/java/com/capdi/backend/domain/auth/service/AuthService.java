@@ -109,6 +109,11 @@ public class AuthService {
         User user = userRepository.findById(stored.getUserId())
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
 
+        if (user.getUserType() == UserTypeEnum.ADMIN) {
+            refreshTokenRepository.deleteByTokenHash(oldHash);
+            throw new CustomException(ErrorCode.REFRESH_TOKEN_NOT_FOUND);
+        }
+
         String newRawToken = RefreshTokenHasher.newRawToken();
         int rotated = refreshTokenRepository.rotate(
                 oldHash, RefreshTokenHasher.sha256Hex(newRawToken), refreshExpiresAt(now), now);
@@ -211,10 +216,16 @@ public class AuthService {
     }
 
     private AuthTokens issueTokens(User user) {
+        if (user.getUserType() == UserTypeEnum.ADMIN) {
+            throw new CustomException(ErrorCode.FORBIDDEN);
+        }
         return issueTokens(user, createAndSaveRefreshToken(user.getId()));
     }
 
     private AuthTokens issueTokens(User user, String rawRefreshToken) {
+        if (user.getUserType() == UserTypeEnum.ADMIN) {
+            throw new CustomException(ErrorCode.FORBIDDEN);
+        }
         String accessToken = jwtUtil.generateToken(user.getId(), user.getUserType());
 
         Long clientInfoId = null;

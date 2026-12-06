@@ -14,6 +14,8 @@ public class AdminClientSummaryResponse {
     private Long userId;
     private String name;
     private String email;
+    private String phone;
+    private String membershipType;
     private String companyName;
     private String businessNumber;
     private LocalDateTime createdAt;
@@ -23,6 +25,8 @@ public class AdminClientSummaryResponse {
                 .userId(user.getId())
                 .name(user.getName())
                 .email(user.getEmail())
+                .phone(user.getPhone())
+                .membershipType("회원")
                 .companyName(clientInfo != null ? clientInfo.getCompanyName() : null)
                 .businessNumber(clientInfo != null ? clientInfo.getBusinessNumber() : null)
                 .createdAt(user.getCreatedAt())
