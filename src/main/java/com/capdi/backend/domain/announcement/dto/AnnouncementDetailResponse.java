@@ -73,13 +73,24 @@ public class AnnouncementDetailResponse {
             Announcement announcement,
             List<Bid> bids,
             Map<Long, ExpertProfile> expertProfileMap) {
+        return from(announcement, bids, expertProfileMap, false);
+    }
+
+    public static AnnouncementDetailResponse from(
+            Announcement announcement,
+            List<Bid> bids,
+            Map<Long, ExpertProfile> expertProfileMap,
+            boolean includeReviewBids) {
 
         AnnouncementProgressStepEnum step = announcement.getProgressStep();
         boolean isSelectionStep = step == AnnouncementProgressStepEnum.STEP_3_EXPERT_SELECTION;
+        boolean isReviewStep = includeReviewBids
+                && announcement.getStatus() == com.capdi.backend.domain.announcement.entity.AnnouncementStatusEnum.ACTIVE
+                && step == AnnouncementProgressStepEnum.STEP_2_BID_CLOSED;
         boolean showContact = step.getStepNumber() >= AnnouncementProgressStepEnum.STEP_4_DIAGNOSIS_STARTED.getStepNumber();
 
         List<BidDto> bidDtos = bids.stream()
-                .filter(b -> isSelectionStep || b.getStatus() == BidStatusEnum.SELECTED)
+                .filter(b -> isReviewStep || isSelectionStep || b.getStatus() == BidStatusEnum.SELECTED)
                 .map(b -> BidDto.from(b, expertProfileMap.get(b.getExpertUser().getId()), showContact))
                 .toList();
 

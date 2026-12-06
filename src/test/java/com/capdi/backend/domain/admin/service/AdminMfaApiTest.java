@@ -57,7 +57,7 @@ class AdminMfaApiTest {
         String setupBody = mvc.perform(post("/admin/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
-                                "adminId", admin.getId(), "password", "test-password"))))
+                                "email", admin.getEmail(), "password", "test-password"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("SETUP_REQUIRED"))
                 .andExpect(jsonPath("$.data.accessToken").doesNotExist())
@@ -88,7 +88,7 @@ class AdminMfaApiTest {
         mvc.perform(post("/admin/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
-                                "adminId", admin.getId(), "password", "test-password"))))
+                                "email", admin.getEmail(), "password", "test-password"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("OTP_REQUIRED"))
                 .andExpect(jsonPath("$.data.otpAuthUri").doesNotExist())

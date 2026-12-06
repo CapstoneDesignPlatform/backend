@@ -36,7 +36,7 @@ public class AdminAuthService {
 
     @Transactional
     public AdminLoginResponse login(AdminLoginRequest request) {
-        User user = userRepository.findById(request.getAdminId())
+        User user = userRepository.findByEmail(request.getEmail().trim())
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
 
         if (user.getUserType() != UserTypeEnum.ADMIN) {
