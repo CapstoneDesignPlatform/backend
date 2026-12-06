@@ -23,6 +23,9 @@ public class SignupRequest {
     @Pattern(regexp = "^\\d{10,11}$", message = "연락처는 숫자 10~11자리로 입력해주세요.")
     private String phone;
 
+    /** Required for EXPERT signup; ignored for CLIENT signup. */
+    private String phoneToken;
+
     @NotBlank(message = "비밀번호를 입력해주세요.")
     @Pattern(regexp = "^(?=.*[a-zA-Z])(?=.*\\d)(?=.*[!@#$%^&*()_+\\-=\\[\\]{};':\"\\\\|,.<>\\/?]).{8,}$", message = "비밀번호는 영문, 숫자, 특수문자를 포함해야 합니다.")
     @Size(min = 8, max = 255, message = "비밀번호는 8자 이상이어야 합니다.")

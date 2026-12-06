@@ -1,6 +1,7 @@
 package com.capdi.backend.domain.expert.repository;
 
 import com.capdi.backend.domain.expert.entity.ExpertProfile;
+import com.capdi.backend.domain.expert.entity.MembershipGradeEnum;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -25,6 +26,11 @@ public interface ExpertProfileRepository extends JpaRepository<ExpertProfile, Lo
 
     Optional<ExpertProfile> findByUserId(Long userId);
     List<ExpertProfile> findByUserIdIn(Collection<Long> userIds);
+
+    @EntityGraph(attributePaths = "user")
+    List<ExpertProfile> findAllByMembershipGradeInAndVerificationStatusAndIsVerifiedTrue(
+            Collection<MembershipGradeEnum> membershipGrades,
+            VerificationStatusEnum verificationStatus);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from ExpertProfile p where p.user.id = :userId")
