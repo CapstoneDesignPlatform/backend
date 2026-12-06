@@ -259,7 +259,8 @@ public class AnnouncementService {
         }
 
         List<Bid> bids = bidRepository.findAllByAnnouncement(announcement);
-        return AnnouncementDetailResponse.from(announcement, bids, buildProfileMap(bids));
+        // Guest ownership was verified above; public member lookups keep the existing bid visibility.
+        return AnnouncementDetailResponse.from(announcement, bids, buildProfileMap(bids), announcement.isGuest());
     }
 
     public List<AnnouncementResponse> getGuestAnnouncements(String verifiedPhone) {
