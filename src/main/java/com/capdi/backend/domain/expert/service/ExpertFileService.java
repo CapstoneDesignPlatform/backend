@@ -23,6 +23,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -171,12 +172,12 @@ public class ExpertFileService {
 
     public Resource downloadFile(Long loginUserId, Long fileId) {
         ExpertProfile expertProfile = getMyExpertProfile(loginUserId);
-        ExpertFile expertFile = getOwnedFile(fileId, expertProfile);
-        return readableResource(expertFile);
+        return readableResource(getOwnedFile(fileId, expertProfile));
     }
 
     public record DocumentDownload(Resource resource, String originalName, String mimeType) {}
 
+    @PreAuthorize("hasRole('ADMIN')")
     public DocumentDownload downloadSubmittedDocument(Long expertUserId, Long fileId) {
         ExpertFile file = expertFileRepository.findSubmittedDocument(expertUserId, fileId)
                 .orElseThrow(() -> new CustomException(ErrorCode.NOT_FOUND));

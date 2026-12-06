@@ -45,6 +45,19 @@ public interface AnnouncementRepository extends JpaRepository<Announcement, Long
             @Param("clientInfo") ClientInfo clientInfo,
             @Param("status") AnnouncementStatusEnum status);
     Page<Announcement> findAllByStatus(AnnouncementStatusEnum status, Pageable pageable);
+
+    @EntityGraph(attributePaths = {"clientInfo", "user"})
+    @Query("""
+            select a from Announcement a join a.clientInfo ci
+            where (:status is null or a.status = :status)
+              and (:keyword is null or trim(:keyword) = ''
+                or lower(a.announcementCode) like lower(concat('%', trim(:keyword), '%'))
+                or lower(ci.companyName) like lower(concat('%', trim(:keyword), '%'))
+                or lower(ci.representativeName) like lower(concat('%', trim(:keyword), '%')))
+            """)
+    Page<Announcement> findForAdmin(@Param("status") AnnouncementStatusEnum status,
+                                     @Param("keyword") String keyword, Pageable pageable);
+
     List<Announcement> findAllByClientInfoOrderByCreatedAtDesc(ClientInfo clientInfo);
 
     @Query(value = "SELECT a.* FROM announcement a JOIN client_info c ON c.id = a.client_info_id "

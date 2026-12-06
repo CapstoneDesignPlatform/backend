@@ -1,5 +1,6 @@
 package com.capdi.backend.domain.admin.entity;
 
 public enum AdminTargetTypeEnum {
-    EXPERT_PROFILE
+    EXPERT_PROFILE,
+    ANNOUNCEMENT
 }

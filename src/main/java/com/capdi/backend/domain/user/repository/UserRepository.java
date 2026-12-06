@@ -6,6 +6,8 @@ import com.capdi.backend.domain.user.entity.UserTypeEnum;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.Optional;
 
@@ -20,4 +22,17 @@ public interface UserRepository extends JpaRepository<User, Long> {
     boolean existsBySocialProviderAndSocialId(SocialProviderEnum socialProvider, String socialId);
 
     Page<User> findAllByUserType(UserTypeEnum userType, Pageable pageable);
+
+    @Query("""
+            select u from User u left join ClientInfo ci on ci.user = u
+            where u.userType = :userType
+              and (:keyword is null or trim(:keyword) = ''
+                or lower(u.name) like lower(concat('%', trim(:keyword), '%'))
+                or lower(u.email) like lower(concat('%', trim(:keyword), '%'))
+                or lower(u.phone) like lower(concat('%', trim(:keyword), '%'))
+                or lower(ci.companyName) like lower(concat('%', trim(:keyword), '%'))
+                or lower(ci.businessNumber) like lower(concat('%', trim(:keyword), '%')))
+            """)
+    Page<User> findClientsForAdmin(@Param("userType") UserTypeEnum userType,
+                                   @Param("keyword") String keyword, Pageable pageable);
 }

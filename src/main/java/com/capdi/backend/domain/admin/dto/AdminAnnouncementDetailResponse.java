@@ -1,14 +1,17 @@
 package com.capdi.backend.domain.admin.dto;
 
 import com.capdi.backend.domain.announcement.entity.Announcement;
+import com.capdi.backend.domain.announcement.entity.AnnouncementProgressStepEnum;
 import com.capdi.backend.domain.announcement.entity.AnnouncementStatusEnum;
 import com.capdi.backend.domain.bid.entity.Bid;
+import com.capdi.backend.domain.expert.entity.ExpertProfile;
 import lombok.Builder;
 import lombok.Getter;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 @Getter
 @Builder
@@ -23,6 +26,7 @@ public class AdminAnnouncementDetailResponse {
     private String industry;
     private String businessOwnerType;
     private AnnouncementStatusEnum status;
+    private AnnouncementProgressStepEnum progressStep;
     private LocalDateTime createdAt;
     private List<BidSummary> bids;
 
@@ -37,11 +41,11 @@ public class AdminAnnouncementDetailResponse {
         private String bidStatus;
         private LocalDateTime submittedAt;
 
-        public static BidSummary from(Bid bid) {
+        public static BidSummary from(Bid bid, ExpertProfile profile) {
             return BidSummary.builder()
                     .bidId(bid.getId())
                     .expertName(bid.getExpertUser().getName())
-                    .expertCompany(null)  // ExpertProfile 연관관계 확인 후 팀원과 협의
+                    .expertCompany(profile == null ? null : profile.getBusinessName())
                     .expertContact(bid.getExpertUser().getPhone())
                     .bidAmount(bid.getBidAmount())
                     .bidStatus(bid.getStatus().name())
@@ -50,7 +54,8 @@ public class AdminAnnouncementDetailResponse {
         }
     }
 
-    public static AdminAnnouncementDetailResponse from(Announcement announcement, List<Bid> bids) {
+    public static AdminAnnouncementDetailResponse from(Announcement announcement, List<Bid> bids,
+                                                       Map<Long, ExpertProfile> profilesByUserId) {
         return AdminAnnouncementDetailResponse.builder()
                 .id(announcement.getId())
                 .announcementCode(announcement.getAnnouncementCode())
@@ -61,8 +66,9 @@ public class AdminAnnouncementDetailResponse {
                 .industry(announcement.getIndustry().name())
                 .businessOwnerType(announcement.getBusinessOwnerType().name())
                 .status(announcement.getStatus())
+                .progressStep(announcement.getProgressStep())
                 .createdAt(announcement.getCreatedAt())
-                .bids(bids.stream().map(BidSummary::from).toList())
+                .bids(bids.stream().map(bid -> BidSummary.from(bid, profilesByUserId.get(bid.getExpertUser().getId()))).toList())
                 .build();
     }
 }

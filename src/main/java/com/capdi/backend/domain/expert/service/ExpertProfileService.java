@@ -102,7 +102,8 @@ public class ExpertProfileService {
 
     @Transactional
     public void applyVerification(Long loginUserId, ExpertVerificationRequest request) {
-        ExpertProfile expertProfile = getMyExpertProfile(loginUserId);
+        ExpertProfile expertProfile = expertProfileRepository.findByUserIdForUpdate(loginUserId)
+                .orElseThrow(() -> new CustomException(ErrorCode.EXPERT_PROFILE_NOT_FOUND));
         SpecialtyRequirement requirement = getSpecialtyRequirement(request.getSpecialty());
 
         validateVerificationStatus(expertProfile);

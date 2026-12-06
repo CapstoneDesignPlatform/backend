@@ -20,7 +20,9 @@ public class AdminExpertSummaryResponse {
 
     private Long userId;
     private Long expertProfileId;
+    private String name;
     private String email;
+    private String phone;
     private String expertField;
     private String verificationStatus;
     private String createdAt;
@@ -28,7 +30,6 @@ public class AdminExpertSummaryResponse {
     private String businessName;
     private BigDecimal averageRating;
     private String representativeName;
-    private String phone;
     private List<Certificate> certificates;
     private String businessNumber;
     private MembershipGradeEnum membershipGrade;
@@ -42,6 +43,7 @@ public class AdminExpertSummaryResponse {
         return AdminExpertSummaryResponse.builder()
                 .userId(expertProfile.getUser().getId())
                 .expertProfileId(expertProfile.getId())
+                .name(expertProfile.getUser().getName())
                 .email(expertProfile.getUser().getEmail())
                 .phone(expertProfile.getUser().getPhone())
                 .businessName(expertProfile.getBusinessName())
