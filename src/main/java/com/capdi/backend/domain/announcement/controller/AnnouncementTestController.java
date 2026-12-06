@@ -15,11 +15,11 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Test-only endpoints for advancing announcements without creating payment records. */
+/** Manual stage advancement without creating payment records; ownership checks still apply. */
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/announcements")
-@Profile({"local", "test"})
+@Profile({"local", "test", "prod"})
 public class AnnouncementTestController {
 
     private final AnnouncementService announcementService;
