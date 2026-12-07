@@ -5,6 +5,7 @@ import com.capdi.backend.domain.expert.client.NtsHttpTransport;
 import com.capdi.backend.domain.expert.entity.MimeTypeEnum;
 import com.capdi.backend.domain.expert.repository.*;
 import com.capdi.backend.global.exception.*;
+import com.capdi.backend.global.jwt.JwtUtil;
 import com.fasterxml.jackson.databind.*;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.*;
@@ -66,6 +67,8 @@ class ExpertBusinessEndToEndMySqlTest {
     @Autowired ExpertProfileRepository profiles;
     @Autowired BusinessRegistrationInfoRepository infos;
     @Autowired BusinessVerificationRepository history;
+    @Autowired com.capdi.backend.domain.expert.repository.ExpertCertificateRepository certificates;
+    @Autowired JwtUtil jwt;
     @Autowired Flyway flyway;
     @Autowired DataSource dataSource;
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
@@ -130,7 +133,7 @@ class ExpertBusinessEndToEndMySqlTest {
     Session signup() throws Exception {
         String email=UUID.randomUUID()+"@example.test",password=UUID.randomUUID()+"!a9";
         json(null,HttpMethod.POST,"/auth/signup",Map.of("userType","EXPERT","name","Synthetic E2E Expert",
-                "email",email,"phone","01000000000","password",password,"businessName","Synthetic Company"),201);
+                "email",email,"phone","01000000000","password",password,"phoneToken",jwt.generatePhoneToken("01000000000"),"businessName","Synthetic Company"),201);
         var login=json(null,HttpMethod.POST,"/auth/login",Map.of("email",email,"password",password),200).path("data");
         String token=login.path("accessToken").asText();
         if(token.isBlank())throw new AssertionError("Missing synthetic session token");
@@ -576,10 +579,12 @@ class ExpertBusinessEndToEndMySqlTest {
         assertThat(matched.path("file_sha256").asText()).isEqualTo(digest);
         var download=http.exchange(base()+"/files/"+f.file+"/download",HttpMethod.GET,new HttpEntity<>(headers(f.session)),byte[].class);
         assertThat(download.getStatusCode().value()).isEqualTo(200);
+        assertThat(download.getHeaders().getContentType()).isEqualTo(org.springframework.http.MediaType.APPLICATION_PDF);
         assertThat(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(download.getBody()))).isEqualTo(digest);
         assertThat(files.findById(f.file).orElseThrow().getVerificationStatus().name()).isEqualTo(oldApproval);
         assertThat(profiles.findByUserId(f.session.userId()).orElseThrow().getVerificationStatus().name()).isEqualTo(oldProfile);
-        flyway.validate();assertThat(flyway.info().applied()).hasSize(37);
+        flyway.validate();
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("42");
     }
 
     @ParameterizedTest @ValueSource(strings={"01","02","03"})
@@ -698,6 +703,111 @@ class ExpertBusinessEndToEndMySqlTest {
         json(other,HttpMethod.GET,verificationPath(f)+"/latest",null,403);
         upload(other,pdf(51),400);
         assertThat(providerCalls.get()).isZero();assertThat(rows(f)).isZero();
+    }
+
+    @Test void adminDocumentAnalysisUsesCurrentPersistedOcrRevisionOverRealHttpAndIsRoleAndVersionBound() throws Exception {
+        // OCR POST traverses the real controller/service/persistence path. This isolated Testcontainers
+        // suite mocks only the provider client, so no external OCR request occurs.
+        var matching = unconfirmedFlow();
+        confirm(matching, "Synthetic Company");
+        applyForAdminReview(matching);
+
+        var ocrState = json(matching.session, HttpMethod.GET, "/files/" + matching.file + "/ocr", null, 200).path("data");
+        assertThat(ocrState.path("status").asText()).isEqualTo("SUCCEEDED");
+        assertThat(ocrState.path("revision").asLong()).isEqualTo(matching.ocr);
+
+        String adminToken = jwt.generateToken(900L, com.capdi.backend.domain.user.entity.UserTypeEnum.ADMIN);
+        Session admin = new Session(900L, adminToken);
+        var match = json(admin, HttpMethod.GET, adminVerificationPath(matching, 1), null, 200).path("data");
+        assertThat(match.path("reviewVersion").asLong()).isEqualTo(1);
+        assertThat(match.path("ocrRevision").asLong()).isEqualTo(matching.ocr);
+        assertThat(match.path("ocrStatus").asText()).isEqualTo("SUCCEEDED");
+        assertThat(match.path("fields").findValuesAsText("comparisonStatus"))
+                .contains("MATCH", "MATCH", "MATCH", "MATCH");
+        assertThat(match.path("overallStatus").asText()).isEqualTo("NO_DISCREPANCY_FOUND");
+        assertThat(match.path("requiresHumanReview").asBoolean()).isTrue();
+
+        var mismatchFlow = unconfirmedFlow();
+        var mismatchingInput = new HashMap<>(business(mismatchFlow.file, "Different Synthetic Company"));
+        mismatchingInput.put("representative_name", "Different Synthetic Owner");
+        json(mismatchFlow.session, HttpMethod.PATCH, "/expert/me/business-registration-info/" + mismatchFlow.info,
+                mismatchingInput, 200);
+        applyForAdminReview(mismatchFlow);
+        var mismatch = json(admin, HttpMethod.GET, adminVerificationPath(mismatchFlow, 1), null, 200).path("data");
+        assertThat(mismatch.path("fields").get(1).path("comparisonStatus").asText()).isEqualTo("MISMATCH");
+        assertThat(mismatch.path("fields").get(2).path("comparisonStatus").asText()).isEqualTo("MISMATCH");
+        assertThat(mismatch.path("overallStatus").asText()).isEqualTo("REVIEW_REQUIRED");
+
+        doReturn(TEXT.replace("123-45-67891", "111-11-11119")).when(vision).requestOcr(anyString(), any());
+        var numberMismatchFlow = unconfirmedFlow();
+        confirm(numberMismatchFlow, "Synthetic Company");
+        applyForAdminReview(numberMismatchFlow);
+        var numberMismatch = json(admin, HttpMethod.GET,
+                adminVerificationPath(numberMismatchFlow, 1), null, 200).path("data");
+        assertThat(numberMismatch.path("fields").get(0).path("comparisonStatus").asText()).isEqualTo("MISMATCH");
+
+        doReturn("SYNTHETIC TEST ONLY\n사업자등록번호: 123-45-67891\n상호: Candidate Alpha\n법인명: Candidate Beta\n대표자: Synthetic Owner")
+                .when(vision).requestOcr(anyString(), any());
+        var uncertainFlow = unconfirmedFlow();
+        applyForAdminReview(uncertainFlow);
+        var uncertain = json(admin, HttpMethod.GET, adminVerificationPath(uncertainFlow, 1), null, 200).path("data");
+        assertThat(uncertain.path("fields").get(1).path("extractionStatus").asText()).isEqualTo("AMBIGUOUS");
+        assertThat(uncertain.path("fields").get(1).path("comparisonStatus").asText()).isEqualTo("UNVERIFIABLE");
+        assertThat(uncertain.path("fields").get(3).path("extractionStatus").asText()).isEqualTo("NOT_FOUND");
+        assertThat(uncertain.path("fields").get(3).path("comparisonStatus").asText()).isEqualTo("MISSING");
+
+        doReturn("SYNTHETIC TEST ONLY\n자격증명: 세무사\n발급기관: Synthetic Board\n자격번호: CERT-001\n발급일: 2024.02.29\n만료일: 2030.02.28")
+                .when(vision).requestOcr(anyString(), any());
+        var certificateFlow = new Flow();
+        certificateFlow.session = signup();
+        certificateFlow.file = upload(certificateFlow.session, pdf(1), 200, "CERTIFICATE");
+        ocr(certificateFlow);
+        new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+            var profile = profiles.findByUserId(certificateFlow.session.userId()).orElseThrow();
+            var certificateFile = files.findById(certificateFlow.file).orElseThrow();
+            certificates.save(com.capdi.backend.domain.expert.entity.ExpertCertificate.create(profile, certificateFile,
+                    "세무사", "CERT-001", java.time.LocalDate.of(2024, 2, 29),
+                    java.time.LocalDate.of(2030, 2, 28), "Synthetic Expert"));
+            profile.applyVerification("Synthetic specialty");
+        });
+        var certificate = json(admin, HttpMethod.GET, adminVerificationPath(certificateFlow, 1), null, 200).path("data");
+        assertThat(certificate.path("ocrStatus").asText()).isEqualTo("SUCCEEDED");
+        assertThat(certificate.path("fields").get(0).path("extractionStatus").asText()).isEqualTo("VALUE_FOUND");
+        assertThat(certificate.path("fields").get(0).path("comparisonStatus").asText()).isEqualTo("MATCH");
+        assertThat(certificate.path("fields").get(2).path("comparisonStatus").asText()).isEqualTo("MATCH");
+        assertThat(certificate.path("fields").get(3).path("comparisonStatus").asText()).isEqualTo("MATCH");
+        assertThat(certificate.path("fields").get(4).path("comparisonStatus").asText()).isEqualTo("MATCH");
+        assertThat(certificate.path("fields").get(1).path("comparisonStatus").asText()).isEqualTo("UNVERIFIABLE");
+
+        json(matching.session, HttpMethod.GET, adminVerificationPath(matching, 1), null, 403);
+        json(null, HttpMethod.GET, adminVerificationPath(matching, 1), null, 401);
+        json(admin, HttpMethod.GET,
+                "/admin/experts/9223372036854775000/files/" + matching.file + "/document-verification?expectedVersion=1", null, 404);
+        json(admin, HttpMethod.GET,
+                "/admin/experts/" + matching.session.userId() + "/files/" + mismatchFlow.file
+                        + "/document-verification?expectedVersion=1", null, 404);
+
+        doReturn(TEXT).when(vision).requestOcr(anyString(), any());
+        long previousOcrRevision = match.path("ocrRevision").asLong();
+        ocr(matching);
+        var latest = json(admin, HttpMethod.GET, adminVerificationPath(matching, 1), null, 200).path("data");
+        assertThat(latest.path("ocrRevision").asLong()).isGreaterThan(previousOcrRevision);
+
+        applyForAdminReview(matching);
+        json(admin, HttpMethod.GET, adminVerificationPath(matching, 1), null, 409);
+        var newest = json(admin, HttpMethod.GET, adminVerificationPath(matching, 2), null, 200).path("data");
+        assertThat(newest.path("reviewVersion").asLong()).isEqualTo(2);
+        assertThat(newest.path("ocrRevision").asLong()).isEqualTo(matching.ocr);
+    }
+
+    void applyForAdminReview(Flow flow) {
+        new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(tx ->
+                profiles.findByUserId(flow.session.userId()).orElseThrow().applyVerification("Synthetic specialty"));
+    }
+
+    String adminVerificationPath(Flow flow, long reviewVersion) {
+        return "/admin/experts/" + flow.session.userId() + "/files/" + flow.file
+                + "/document-verification?expectedVersion=" + reviewVersion;
     }
 
     @ParameterizedTest @ValueSource(strings={"EMPTY","FAILED","TIMEOUT"})

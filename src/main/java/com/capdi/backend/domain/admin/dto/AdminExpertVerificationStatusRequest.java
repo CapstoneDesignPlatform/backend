@@ -2,6 +2,7 @@ package com.capdi.backend.domain.admin.dto;
 
 import com.capdi.backend.domain.expert.entity.VerificationStatusEnum;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.Getter;
 
@@ -15,6 +16,10 @@ public class AdminExpertVerificationStatusRequest {
 
     @NotNull(message = "승인 상태는 필수입니다.")
     private VerificationStatusEnum verificationStatus;
+
+    @NotNull
+    @Positive
+    private Long expectedVersion;
 
     /**
      * REJECTED 상태에서 전문가에게 제공할 최신 반려 사유.

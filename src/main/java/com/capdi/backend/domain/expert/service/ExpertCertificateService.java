@@ -7,6 +7,7 @@ import com.capdi.backend.domain.expert.entity.ExpertCertificate;
 import com.capdi.backend.domain.expert.entity.ExpertFile;
 import com.capdi.backend.domain.expert.entity.ExpertProfile;
 import com.capdi.backend.domain.expert.entity.FileTypeEnum;
+import com.capdi.backend.domain.expert.entity.VerificationStatusEnum;
 import com.capdi.backend.domain.expert.repository.ExpertCertificateRepository;
 import com.capdi.backend.domain.expert.repository.ExpertFileRepository;
 import com.capdi.backend.domain.expert.repository.ExpertProfileRepository;
@@ -28,7 +29,7 @@ public class ExpertCertificateService {
 
     @Transactional
     public ExpertCertificateResponse createMyCertificate(Long loginUserId, ExpertCertificateCreateRequest request) {
-        ExpertProfile expertProfile = getMyExpertProfile(loginUserId);
+        ExpertProfile expertProfile = lockEditableProfile(loginUserId);
         ExpertFile file = getOwnedCertificateFile(request.getFileId(), expertProfile);
         ExpertCertificate expertCertificate = createCertificate(request, expertProfile, file);
 
@@ -43,7 +44,7 @@ public class ExpertCertificateService {
             Long certificateId,
             ExpertCertificateUpdateRequest request
     ) {
-        ExpertProfile expertProfile = getMyExpertProfile(loginUserId);
+        ExpertProfile expertProfile = lockEditableProfile(loginUserId);
         ExpertCertificate expertCertificate = getOwnedCertificate(certificateId, expertProfile);
         ExpertFile previousFile = expertCertificate.getFile();
         ExpertFile newFile = getOwnedCertificateFile(request.getFileId(), expertProfile);
@@ -123,8 +124,13 @@ public class ExpertCertificateService {
         return file;
     }
 
-    private ExpertProfile getMyExpertProfile(Long loginUserId) {
-        return expertProfileRepository.findByUserId(loginUserId)
+    private ExpertProfile lockEditableProfile(Long loginUserId) {
+        ExpertProfile profile = expertProfileRepository.findByUserIdForUpdate(loginUserId)
                 .orElseThrow(() -> new CustomException(ErrorCode.NOT_FOUND));
+        if (profile.getVerificationStatus() == VerificationStatusEnum.PENDING) {
+            throw new CustomException(ErrorCode.ALREADY_VERIFICATION_PENDING);
+        }
+        profile.invalidateReviewDocuments();
+        return profile;
     }
 }

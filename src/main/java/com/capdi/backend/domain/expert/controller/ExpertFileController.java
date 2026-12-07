@@ -10,12 +10,14 @@ import com.capdi.backend.global.response.ApiResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 
 @RestController
@@ -78,13 +80,14 @@ public class ExpertFileController {
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable Long fileId
     ) {
-        Resource resource = expertFileService.downloadFile(userDetails.getUserId(), fileId);
-
-        String encodedFileName = URLEncoder.encode(resource.getFilename(), StandardCharsets.UTF_8)
-                .replaceAll("\\+", "%20");
+        var document = expertFileService.downloadOwnedDocument(userDetails.getUserId(), fileId);
+        String filename = document.originalName().replaceAll("[\\p{Cntrl}/\\\\]", "_");
+        var disposition = ContentDisposition.attachment().filename(filename, StandardCharsets.UTF_8).build();
 
         return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + encodedFileName)
-                .body(resource);
+                .contentType(MediaType.parseMediaType(document.mimeType()))
+                .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .body(document.resource());
     }
 }
