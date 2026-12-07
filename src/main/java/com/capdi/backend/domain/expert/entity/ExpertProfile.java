@@ -7,6 +7,7 @@ import lombok.*;
 import org.hibernate.annotations.DynamicUpdate;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 
 @Entity
 @DynamicUpdate
@@ -70,6 +71,17 @@ public class ExpertProfile extends BaseTimeEntity {
     @Column(name = "applied_at")
     private LocalDateTime appliedAt;
 
+    @Column(name = "review_version", nullable = false)
+    private long reviewVersion;
+
+    // The document writers and reviewer share the profile lock. A draft edit ends this binding.
+    @Column(name = "review_documents_current", nullable = false)
+    private boolean reviewDocumentsCurrent;
+
+    public void invalidateReviewDocuments() {
+        this.reviewDocumentsCurrent = false;
+    }
+
     public static ExpertProfile createDefault(User user, String businessName) {
         return ExpertProfile.builder()
                 .user(user)
@@ -95,6 +107,8 @@ public class ExpertProfile extends BaseTimeEntity {
 
     public void applyVerification(String specialty) {
         this.appliedAt = LocalDateTime.now();
+        this.reviewVersion++;
+        this.reviewDocumentsCurrent = true;
         this.verificationStatus = VerificationStatusEnum.PENDING;
         this.isVerified = false;
         this.verifiedAt = null;
@@ -107,7 +121,7 @@ public class ExpertProfile extends BaseTimeEntity {
     }
 
     public void updateVerificationStatus(VerificationStatusEnum verificationStatus, String rejectedReason) {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
 
         this.verificationStatus = verificationStatus;
         this.isVerified = verificationStatus == VerificationStatusEnum.APPROVED;

@@ -7,6 +7,8 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.UUID;
@@ -34,6 +36,25 @@ public class ExpertFileStorage {
     public void write(MultipartFile file, Path path) throws IOException {
         try (var input = file.getInputStream()) {
             Files.copy(input, path, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    byte[] readReviewDocument(String storedPath, String storedName, int maxBytes) throws IOException {
+        Path path = Path.of(storedPath);
+        if (!path.isAbsolute() || !path.equals(path.normalize()) || !uploadDir.equals(path.getParent())
+                || !path.getFileName().toString().equals(storedName)) {
+            throw new NoSuchFileException("Review document");
+        }
+        Path candidate = uploadDir.toRealPath().resolve(path.getFileName());
+        if (!Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
+            throw new NoSuchFileException("Review document");
+        }
+        try (var input = Files.newInputStream(candidate, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] contents = input.readNBytes(maxBytes + 1);
+            if (contents.length == 0 || contents.length > maxBytes) {
+                throw new IOException("Invalid review document size");
+            }
+            return contents;
         }
     }
 

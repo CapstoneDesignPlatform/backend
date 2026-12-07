@@ -10,6 +10,7 @@ import com.capdi.backend.domain.expert.entity.BusinessRegistrationInfo;
 import com.capdi.backend.domain.expert.entity.ExpertFile;
 import com.capdi.backend.domain.expert.entity.ExpertProfile;
 import com.capdi.backend.domain.expert.entity.FileTypeEnum;
+import com.capdi.backend.domain.expert.entity.VerificationStatusEnum;
 import com.capdi.backend.domain.expert.repository.BusinessRegistrationInfoRepository;
 import com.capdi.backend.domain.expert.repository.ExpertProfileRepository;
 import com.capdi.backend.domain.expert.util.BusinessRegistrationExtractor;
@@ -44,7 +45,7 @@ public class BusinessRegistrationInfoService {
     @Transactional
     public BusinessRegistrationInfoResponse confirmMyBusinessInformation(Long userId, Long infoId,
             com.capdi.backend.domain.expert.dto.BusinessConfirmationRequest request) {
-        ExpertProfile profile = getMyExpertProfile(userId);
+        ExpertProfile profile = lockEditableProfile(userId);
         BusinessRegistrationInfo info = getOwnedBusinessRegistrationInfo(infoId, profile);
         if (!info.getFile().getId().equals(request.getFileId())) throw new CustomException(ErrorCode.OCR_RESULT_STALE);
         ExpertFile file = getOwnedBusinessRegistrationFile(request.getFileId(), profile);
@@ -73,7 +74,7 @@ public class BusinessRegistrationInfoService {
             Long loginUserId,
             BusinessRegistrationInfoCreateRequest request
     ) {
-        ExpertProfile expertProfile = getMyExpertProfile(loginUserId);
+        ExpertProfile expertProfile = lockEditableProfile(loginUserId);
         ExpertFile file = getOwnedBusinessRegistrationFile(request.getFileId(), expertProfile);
 
         // Editable input and OCR candidates are not file-review decisions.
@@ -96,7 +97,7 @@ public class BusinessRegistrationInfoService {
             Long businessRegistrationInfoId,
             BusinessRegistrationInfoUpdateRequest request
     ) {
-        ExpertProfile expertProfile = getMyExpertProfile(loginUserId);
+        ExpertProfile expertProfile = lockEditableProfile(loginUserId);
         BusinessRegistrationInfo businessRegistrationInfo =
                 getOwnedBusinessRegistrationInfo(businessRegistrationInfoId, expertProfile);
         ExpertFile previousFile = businessRegistrationInfo.getFile();
@@ -117,6 +118,16 @@ public class BusinessRegistrationInfoService {
         }
 
         return BusinessRegistrationInfoResponse.from(businessRegistrationInfo);
+    }
+
+    private ExpertProfile lockEditableProfile(Long loginUserId) {
+        ExpertProfile profile = expertProfileRepository.findByUserIdForUpdate(loginUserId)
+                .orElseThrow(() -> new CustomException(ErrorCode.NOT_FOUND));
+        if (profile.getVerificationStatus() == VerificationStatusEnum.PENDING) {
+            throw new CustomException(ErrorCode.ALREADY_VERIFICATION_PENDING);
+        }
+        profile.invalidateReviewDocuments();
+        return profile;
     }
 
     private ExpertProfile getMyExpertProfile(Long loginUserId) {

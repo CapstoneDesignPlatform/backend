@@ -115,6 +115,36 @@ class GoogleVisionOcrClientTest {
         when(files.call(any(),any())).thenReturn(response(1,List.of(page(1,""))));
         assertThat(client.requestOcr(pdf(1).toString(),MimeTypeEnum.PDF)).isEmpty();
     }
+
+    @Test void adcLoadingFailureDoesNotExposeCredentialDetails() throws Exception {
+        when(factory.create()).thenThrow(new java.io.IOException("synthetic credential detail"));
+        Path path = pdf(1);
+        assertThatThrownBy(() -> client.requestOcr(path.toString(), MimeTypeEnum.PDF))
+                .isInstanceOfSatisfying(CustomException.class, error -> {
+                    assertThat(error.getErrorCode()).isEqualTo(ErrorCode.OCR_FAILED);
+                    assertThat(error.getMessage()).doesNotContain("synthetic credential detail");
+                    assertThat(error.getCause()).isNull();
+                });
+        verifyNoInteractions(files, images);
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = io.grpc.Status.Code.class,
+            names = {"UNAUTHENTICATED", "PERMISSION_DENIED", "UNAVAILABLE"})
+    void rpcAuthenticationAndNetworkFailuresExposeOnlyGenericError(io.grpc.Status.Code code) throws Exception {
+        var failure = ApiExceptionFactory.createException(new IllegalStateException("synthetic provider detail"),
+                com.google.api.gax.grpc.GrpcStatusCode.of(code), false);
+        when(files.call(any(), any())).thenThrow(failure);
+        Path path = pdf(1);
+        assertThatThrownBy(() -> client.requestOcr(path.toString(), MimeTypeEnum.PDF))
+                .isInstanceOfSatisfying(CustomException.class, error -> {
+                    assertThat(error.getErrorCode()).isEqualTo(ErrorCode.OCR_FAILED);
+                    assertThat(error.getMessage()).doesNotContain("synthetic provider detail");
+                    assertThat(error.getCause()).isNull();
+                });
+        verify(files, times(1)).call(any(), any());
+        verify(sdk).close();
+    }
     @Test void refusesPdfAboveFiftyPagesBeforeProvider() throws Exception {
         assertThatThrownBy(() -> client.requestOcr(pdf(51).toString(),MimeTypeEnum.PDF)).isInstanceOf(CustomException.class);
         verifyNoInteractions(factory);

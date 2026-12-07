@@ -4,6 +4,7 @@ import com.capdi.backend.domain.admin.dto.AdminExpertBusinessInfoResponse;
 import com.capdi.backend.domain.admin.dto.AdminExpertCertificateResponse;
 import com.capdi.backend.domain.admin.dto.AdminExpertDetailResponse;
 import com.capdi.backend.domain.admin.dto.AdminExpertSummaryResponse;
+import com.capdi.backend.domain.admin.dto.AdminExpertStatisticsResponse;
 import com.capdi.backend.domain.admin.entity.AdminActionTypeEnum;
 import com.capdi.backend.domain.admin.entity.AdminLog;
 import com.capdi.backend.domain.admin.entity.AdminTargetTypeEnum;
@@ -15,16 +16,19 @@ import com.capdi.backend.domain.expert.entity.VerificationStatusEnum;
 import com.capdi.backend.domain.expert.repository.BusinessRegistrationInfoRepository;
 import com.capdi.backend.domain.expert.repository.ExpertCertificateRepository;
 import com.capdi.backend.domain.expert.repository.ExpertProfileRepository;
+import com.capdi.backend.domain.expert.service.ExpertFileService;
 import com.capdi.backend.global.exception.CustomException;
 import com.capdi.backend.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
+import java.util.EnumMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
@@ -43,6 +47,33 @@ public class AdminExpertService {
     private final ExpertCertificateRepository expertCertificateRepository;
     private final BusinessRegistrationInfoRepository businessRegistrationInfoRepository;
     private final AdminLogRepository adminLogRepository;
+    private final ExpertFileService expertFileService;
+    private final AdminDocumentVerificationService documentVerificationService;
+
+    /** Counts every expert profile in one grouped repository query, independent of the list page. */
+    public AdminExpertStatisticsResponse getStatistics() {
+        Map<VerificationStatusEnum, Long> counts = new EnumMap<>(VerificationStatusEnum.class);
+        for (VerificationStatusEnum status : VerificationStatusEnum.values()) {
+            counts.put(status, 0L);
+        }
+
+        long total = 0;
+        for (ExpertProfileRepository.VerificationStatusCount row : expertProfileRepository.countGroupedByVerificationStatus()) {
+            VerificationStatusEnum status = Objects.requireNonNull(row.getVerificationStatus(),
+                    "Expert verification status must not be null");
+            long count = Objects.requireNonNull(row.getProfileCount(), "Grouped expert count must not be null");
+            counts.put(status, count);
+            total += count;
+        }
+
+        return AdminExpertStatisticsResponse.builder()
+                .totalExperts(total)
+                .notSubmittedCount(counts.get(VerificationStatusEnum.NOT_SUBMITTED))
+                .pendingCount(counts.get(VerificationStatusEnum.PENDING))
+                .approvedCount(counts.get(VerificationStatusEnum.APPROVED))
+                .rejectedCount(counts.get(VerificationStatusEnum.REJECTED))
+                .build();
+    }
 
     /**
      * 전문가 목록 조회
@@ -50,19 +81,14 @@ public class AdminExpertService {
      */
     public List<AdminExpertSummaryResponse> getExperts(VerificationStatusEnum status, String keyword) {
         List<ExpertProfile> profiles = expertProfileRepository.findAllForAdmin(status, keyword);
-        if (profiles.isEmpty()) {
-            return List.of();
-        }
+        if (profiles.isEmpty()) return List.of();
         List<Long> ids = profiles.stream().map(ExpertProfile::getId).toList();
         Map<Long, BusinessRegistrationInfo> businesses = businessRegistrationInfoRepository.findLatestForProfiles(ids)
                 .stream().collect(Collectors.toMap(b -> b.getExpertProfile().getId(), Function.identity()));
         Map<Long, List<ExpertCertificate>> certificates = expertCertificateRepository.findByExpertProfileIdInOrderByIdAsc(ids)
                 .stream().collect(Collectors.groupingBy(c -> c.getExpertProfile().getId()));
-        return profiles.stream().map(profile -> AdminExpertSummaryResponse.from(
-                profile,
-                businesses.get(profile.getId()),
-                certificates.getOrDefault(profile.getId(), List.of())))
-                .toList();
+        return profiles.stream().map(profile -> AdminExpertSummaryResponse.from(profile, businesses.get(profile.getId()),
+                certificates.getOrDefault(profile.getId(), List.of()))).toList();
     }
 
     /**
@@ -95,16 +121,12 @@ public class AdminExpertService {
      */
     public AdminExpertBusinessInfoResponse getBusinessRegistrationInfo(Long userId) {
         ExpertProfile expertProfile = getExpertProfileByUserId(userId);
-        BusinessRegistrationInfo businessInfo =
-                businessRegistrationInfoRepository.findFirstByExpertProfileIdOrderByIdDesc(expertProfile.getId())
-                        .orElseThrow(() -> new CustomException(ErrorCode.BUSINESS_REGISTRATION_INFO_NOT_FOUND));
-
+        BusinessRegistrationInfo businessInfo = businessRegistrationInfoRepository
+                .findFirstByExpertProfileIdOrderByIdDesc(expertProfile.getId())
+                .orElseThrow(() -> new CustomException(ErrorCode.BUSINESS_REGISTRATION_INFO_NOT_FOUND));
         List<AdminExpertCertificateResponse> certificates = expertCertificateRepository
                 .findByExpertProfileIdOrderByCreatedAtDescIdDesc(expertProfile.getId())
-                .stream()
-                .map(AdminExpertCertificateResponse::from)
-                .toList();
-
+                .stream().map(AdminExpertCertificateResponse::from).toList();
         return AdminExpertBusinessInfoResponse.from(expertProfile, businessInfo, certificates);
     }
 
@@ -115,7 +137,7 @@ public class AdminExpertService {
      */
     @Transactional
     public AdminExpertDetailResponse updateVerificationStatus(Long adminId, Long userId,
-                                                              VerificationStatusEnum status, String rejectReason) {
+                                                              VerificationStatusEnum status, String rejectReason, long expectedVersion) {
         if (status != VerificationStatusEnum.APPROVED && status != VerificationStatusEnum.REJECTED) {
             throw new CustomException(ErrorCode.INVALID_ADMIN_VERIFICATION_DECISION);
         }
@@ -125,23 +147,25 @@ public class AdminExpertService {
                 throw new CustomException(ErrorCode.EXPERT_VERIFICATION_REJECT_REASON_REQUIRED);
             }
             reason = rejectReason.strip();
+            if (reason.length() > 500) {
+                throw new CustomException(ErrorCode.INVALID_INPUT);
+            }
         }
 
         ExpertProfile expertProfile = expertProfileRepository.findByUserIdForUpdate(userId)
                 .orElseThrow(() -> new CustomException(ErrorCode.EXPERT_PROFILE_NOT_FOUND));
         VerificationStatusEnum beforeStatus = expertProfile.getVerificationStatus();
-        if (beforeStatus == status && Objects.equals(expertProfile.getRejectedReason(), reason)) {
-            return AdminExpertDetailResponse.from(expertProfile);
+        if (expectedVersion <= 0 || expertProfile.getReviewVersion() != expectedVersion
+                || !expertProfile.isReviewDocumentsCurrent()) {
+            throw new CustomException(ErrorCode.EXPERT_VERIFICATION_STALE);
         }
         if (beforeStatus != VerificationStatusEnum.PENDING) {
             throw new CustomException(ErrorCode.EXPERT_VERIFICATION_NOT_PENDING);
         }
 
         expertProfile.updateVerificationStatus(status, reason);
-        String description = "verificationStatus: " + beforeStatus + " -> " + status;
-        if (reason != null) {
-            description += ", rejectReason: " + reason;
-        }
+        String description = "reviewVersion=" + expectedVersion + ", verificationStatus=" + status
+                + ", reviewedAt=" + expertProfile.getReviewedAt();
         adminLogRepository.save(AdminLog.builder()
                 .adminId(adminId)
                 .actionType(AdminActionTypeEnum.EXPERT_VERIFICATION_STATUS_UPDATE)
@@ -152,9 +176,36 @@ public class AdminExpertService {
         return AdminExpertDetailResponse.from(expertProfile);
     }
 
+    @Transactional
+    public ExpertFileService.DocumentDownload downloadReviewDocument(Long adminId, Long userId, Long fileId, Long expectedVersion) {
+        ExpertProfile profile = expertProfileRepository.findByUserIdForUpdate(userId)
+                .orElseThrow(() -> new CustomException(ErrorCode.NOT_FOUND));
+        if (!profile.isReviewDocumentsCurrent()) {
+            throw new CustomException(ErrorCode.NOT_FOUND);
+        }
+        if (expectedVersion != null && expectedVersion != profile.getReviewVersion()) {
+            throw new CustomException(ErrorCode.EXPERT_VERIFICATION_STALE);
+        }
+        var document = expertFileService.downloadSubmittedDocument(profile.getId(), fileId);
+        adminLogRepository.save(AdminLog.builder()
+                .adminId(adminId)
+                .actionType(AdminActionTypeEnum.EXPERT_REVIEW_DOCUMENT_ACCESSED)
+                .targetType(AdminTargetTypeEnum.EXPERT_PROFILE)
+                .targetId(profile.getId())
+                .description("reviewVersion=" + profile.getReviewVersion() + ", fileId=" + fileId)
+                .build());
+        return document;
+    }
+
     public Page<AdminLog> getVerificationHistory(Long userId, Pageable pageable) {
         return adminLogRepository.findByTargetTypeAndTargetId(
                 AdminTargetTypeEnum.EXPERT_PROFILE, getExpertProfileByUserId(userId).getId(), pageable);
+    }
+
+    @Transactional
+    public com.capdi.backend.domain.admin.dto.AdminDocumentVerificationResponse getDocumentVerification(
+            Long userId, Long fileId, Long expectedVersion) {
+        return documentVerificationService.analyze(userId, fileId, expectedVersion);
     }
 
     /**

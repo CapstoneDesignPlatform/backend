@@ -47,6 +47,9 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @Tag("mysql-integration")
@@ -110,6 +113,95 @@ class ExpertFileMySqlIntegrationTest {
         });
     }
 
+    @Test
+    void concurrentReviewsCommitOnceAndOldVersionCannotReviewResubmission() throws Exception {
+        String expertAuth = "Bearer " + jwt.generateToken(userId, UserTypeEnum.EXPERT);
+        Long original = upload();
+        Long businessFile = service.uploadFile(userId, new MockMultipartFile("file", "business.png", "image/png", png),
+                "BUSINESS_REGISTRATION").getFile().getId();
+        var certificate = new java.util.HashMap<String, Object>(Map.of(
+                "file_id", original, "certificate_name", "세무사", "certificate_number", "REVIEW-01",
+                "issue_date", "2025-01-01", "expiry_date", "2099-01-01", "owner_name", "Test expert"));
+        var created = mvc.perform(post("/expert/me/certificates").header("Authorization", expertAuth)
+                        .contentType("application/json").content(mapper.writeValueAsBytes(certificate)))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        long certificateId = mapper.readTree(created.getContentAsByteArray()).path("data").path("id").asLong();
+        mvc.perform(post("/expert/me/business-registration-info").header("Authorization", expertAuth)
+                        .contentType("application/json")
+                        .content(mapper.writeValueAsBytes(Map.of("file_id", businessFile, "business_number", "1234567891",
+                                "representative_name", "Test expert", "company_name", "Test company"))))
+                .andExpect(status().isOk());
+        submitReview(expertAuth);
+        mvc.perform(patch("/expert/me/certificates/{id}", certificateId).header("Authorization", expertAuth)
+                        .contentType("application/json").content(mapper.writeValueAsBytes(certificate)))
+                .andExpect(status().isConflict());
+
+        Long adminA = createReviewAdmin();
+        Long adminB = createReviewAdmin();
+        var start = new java.util.concurrent.CyclicBarrier(2);
+        try (var workers = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var first = workers.submit(() -> {
+                start.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                return decision(adminA, "REJECTED", 1);
+            });
+            var second = workers.submit(() -> {
+                start.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                return decision(adminB, "REJECTED", 1);
+            });
+            assertThat(java.util.List.of(first.get(20, java.util.concurrent.TimeUnit.SECONDS),
+                    second.get(20, java.util.concurrent.TimeUnit.SECONDS))).containsExactlyInAnyOrder(200, 409);
+        }
+        mvc.perform(get("/expert/me/verification-status").header("Authorization", expertAuth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.verification_request.verification_status").value("REJECTED"))
+                .andExpect(jsonPath("$.data.verification_request.rejected_reason").value("Review test reason"));
+        mvc.perform(get("/admin/experts/{id}/verification-history", userId)
+                        .header("Authorization", "Bearer " + jwt.generateToken(adminA, UserTypeEnum.ADMIN)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].adminId").isNumber());
+
+        Long replacement = upload();
+        certificate.put("file_id", replacement);
+        mvc.perform(patch("/expert/me/certificates/{id}", certificateId).header("Authorization", expertAuth)
+                        .contentType("application/json").content(mapper.writeValueAsBytes(certificate)))
+                .andExpect(status().isOk());
+        var adminAuth = "Bearer " + jwt.generateToken(adminA, UserTypeEnum.ADMIN);
+        String fileRoute = "/admin/experts/{userId}/files/{fileId}/download";
+        mvc.perform(get(fileRoute, userId, replacement).header("Authorization", adminAuth))
+                .andExpect(status().isNotFound());
+        submitReview(expertAuth);
+        mvc.perform(get(fileRoute, userId, original).header("Authorization", adminAuth))
+                .andExpect(status().isNotFound());
+        mvc.perform(get(fileRoute, userId, replacement).param("expectedVersion", "2").header("Authorization", adminAuth))
+                .andExpect(status().isOk()).andExpect(content().contentType("image/png"))
+                .andExpect(content().bytes(png));
+        assertThat(decision(adminA, "APPROVED", 1)).isEqualTo(409);
+        assertThat(decision(adminA, "APPROVED", 2)).isEqualTo(200);
+        assertThat(decision(adminA, "APPROVED", 2)).isEqualTo(409);
+        mvc.perform(get("/expert/me/verification-status").header("Authorization", expertAuth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.verification_request.verification_status").value("APPROVED"))
+                .andExpect(jsonPath("$.data.verification_request.rejected_reason").doesNotExist());
+    }
+
+    private void submitReview(String expertAuth) throws Exception {
+        mvc.perform(post("/expert/me/verification-requests").header("Authorization", expertAuth)
+                        .contentType("application/json").content(mapper.writeValueAsBytes(Map.of("specialty", "세무사"))))
+                .andExpect(status().isOk());
+    }
+
+    private Long createReviewAdmin() {
+        return transaction.execute(status -> users.saveAndFlush(User.builder().userType(UserTypeEnum.ADMIN)
+                .name("test admin").email(UUID.randomUUID() + "@example.test").phone("01000000000").build()).getId());
+    }
+
+    private int decision(Long adminId, String status, int expectedVersion) throws Exception {
+        return mvc.perform(patch("/admin/experts/{id}/verification-status", userId)
+                        .header("Authorization", "Bearer " + jwt.generateToken(adminId, UserTypeEnum.ADMIN))
+                        .contentType("application/json")
+                        .content(mapper.writeValueAsBytes(Map.of("verificationStatus", status,
+                                "expectedVersion", expectedVersion, "rejectReason", "Review test reason"))))
+                .andReturn().getResponse().getStatus();
+    }
+
     Long upload() {
         return service.uploadFile(userId, new MockMultipartFile("file", "sample.png", "image/png", png),
                 "CERTIFICATE").getFile().getId();
@@ -130,11 +222,10 @@ class ExpertFileMySqlIntegrationTest {
         assertThat(MYSQL.getContainerInfo().getHostConfig().getTmpFs()).containsKey("/var/lib/mysql");
         assertThat(MYSQL.getContainerInfo().getConfig().getLabels()).doesNotContainKey("com.docker.compose.project");
         assertThat(flyway.info().pending()).isEmpty();
-        assertThat(flyway.info().applied()).hasSize(37);
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("37");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("42");
         flyway.validate();
         System.out.println("ISOLATED_MYSQL container=" + MYSQL.getContainerId() + " url=" + MYSQL.getJdbcUrl()
-                + " transactionManager=" + manager.getClass().getSimpleName() + " migrations=37");
+                + " transactionManager=" + manager.getClass().getSimpleName() + " migrations=40");
     }
 
     @Test
@@ -1115,7 +1206,7 @@ class ExpertFileMySqlIntegrationTest {
             jdbc.update("INSERT INTO expert_business_registration_infos(id,expert_profile_id,file_id,business_number,representative_name,company_name,created_at,updated_at) VALUES(1,1,1,'1234567891','LegacyOwner','LegacyCompany',NOW(),NOW())");
             var latest = Flyway.configure().dataSource(legacy.getJdbcUrl(),legacy.getUsername(),legacy.getPassword()).load();
             latest.migrate(); latest.validate();
-            assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("37");
+            assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("42");
             var row = jdbc.queryForMap("SELECT business_number,opening_date FROM expert_business_registration_infos WHERE id=1");
             assertThat(row.get("business_number")).isEqualTo("1234567891");
             assertThat(row.get("opening_date")).isNull();

@@ -21,6 +21,7 @@ import com.capdi.backend.global.exception.CustomException;
 import com.capdi.backend.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -35,6 +36,8 @@ import com.capdi.backend.domain.expert.util.PdfSecurityValidator;
 import java.io.IOException;
 import java.net.MalformedURLException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
@@ -44,7 +47,7 @@ import java.nio.file.Paths;
 @Slf4j
 public class ExpertFileService {
 
-    private static final long MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
+    private static final int MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 
     private final ExpertFileRepository expertFileRepository;
     private final ExpertProfileRepository expertProfileRepository;
@@ -171,17 +174,33 @@ public class ExpertFileService {
     }
 
     public Resource downloadFile(Long loginUserId, Long fileId) {
+        return readableResource(getOwnedFile(fileId, getMyExpertProfile(loginUserId)));
+    }
+
+    public DocumentDownload downloadOwnedDocument(Long loginUserId, Long fileId) {
         ExpertProfile expertProfile = getMyExpertProfile(loginUserId);
-        return readableResource(getOwnedFile(fileId, expertProfile));
+        ExpertFile file = getOwnedFile(fileId, expertProfile);
+        return new DocumentDownload(readableResource(file), file.getOriginalName(), file.getMimeType().getMimeType());
     }
 
     public record DocumentDownload(Resource resource, String originalName, String mimeType) {}
 
     @PreAuthorize("hasRole('ADMIN')")
-    public DocumentDownload downloadSubmittedDocument(Long expertUserId, Long fileId) {
-        ExpertFile file = expertFileRepository.findSubmittedDocument(expertUserId, fileId)
+    @Transactional(propagation = Propagation.MANDATORY)
+    public DocumentDownload downloadSubmittedDocument(Long profileId, Long fileId) {
+        ExpertFile file = expertFileRepository.findSubmittedDocument(
+                        profileId, fileId, FileTypeEnum.CERTIFICATE, FileTypeEnum.BUSINESS_REGISTRATION)
                 .orElseThrow(() -> new CustomException(ErrorCode.NOT_FOUND));
-        return new DocumentDownload(readableResource(file), file.getOriginalName(), file.getMimeType().getMimeType());
+        try {
+            byte[] contents = expertFileStorage.readReviewDocument(file.getFilePath(), file.getStoredName(), MAX_FILE_SIZE);
+            String originalName = file.getOriginalName().replaceAll("[\\p{Cntrl}/\\\\]", "_");
+            return new DocumentDownload(new ByteArrayResource(contents),
+                    originalName, file.getMimeType().getMimeType());
+        } catch (NoSuchFileException | InvalidPathException e) {
+            throw new CustomException(ErrorCode.NOT_FOUND);
+        } catch (IOException e) {
+            throw new CustomException(ErrorCode.FILE_STORAGE_FAILED);
+        }
     }
 
     public DocumentDownload downloadServiceDeliverableFile(Long fileId) {
