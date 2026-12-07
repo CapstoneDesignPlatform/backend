@@ -22,6 +22,9 @@ public class AdminExpertDetailResponse {
     private String expertField;
     private String verificationStatus;
     private String rejectedReason;
+    private long reviewVersion;
+    private boolean reviewDocumentsCurrent;
+    private LocalDateTime appliedAt;
     private LocalDateTime reviewedAt;
     private LocalDateTime verifiedAt;
     private String createdAt;
@@ -37,6 +40,9 @@ public class AdminExpertDetailResponse {
                 .expertField(expertProfile.getSpecialty())
                 .verificationStatus(expertProfile.getVerificationStatus().name())
                 .rejectedReason(expertProfile.getRejectedReason())
+                .reviewVersion(expertProfile.getReviewVersion())
+                .reviewDocumentsCurrent(expertProfile.isReviewDocumentsCurrent())
+                .appliedAt(expertProfile.getAppliedAt())
                 .reviewedAt(expertProfile.getReviewedAt())
                 .verifiedAt(expertProfile.getVerifiedAt())
                 .createdAt(expertProfile.getCreatedAt() != null

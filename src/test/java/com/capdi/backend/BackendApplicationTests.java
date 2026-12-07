@@ -25,6 +25,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.ByteArrayInputStream;
@@ -50,6 +52,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @Transactional
 public class BackendApplicationTests {
+    @TempDir static Path uploadDir;
+
+    @DynamicPropertySource
+    static void storage(DynamicPropertyRegistry registry) {
+        registry.add("file.storage.upload-dir", () -> uploadDir.toString());
+    }
 
     // JobPost and Inquiry still map placeholder enums to VARCHAR columns in the Flyway schema.
     public static class TestH2Dialect extends H2Dialect {
@@ -137,14 +145,23 @@ public class BackendApplicationTests {
         mvc.perform(patch(review + "/verification-status").header(HttpHeaders.AUTHORIZATION, authorization)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"verificationStatus\":\"REJECTED\"}"))
                 .andExpect(status().isBadRequest());
-        for (int attempt = 0; attempt < 2; attempt++) {
-            mvc.perform(patch(review + "/verification-status").header(HttpHeaders.AUTHORIZATION, authorization)
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"verificationStatus\":\"REJECTED\",\"rejectReason\":\"Missing certificate\"}"))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.rejectedReason").value("Missing certificate"));
-        }
         mvc.perform(patch(review + "/verification-status").header(HttpHeaders.AUTHORIZATION, authorization)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"verificationStatus\":\"APPROVED\"}"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"verificationStatus\":\"REJECTED\",\"expectedVersion\":1}"))
+                .andExpect(status().isBadRequest());
+        String rejection = "{\"verificationStatus\":\"REJECTED\",\"rejectReason\":\"Missing certificate\",\"expectedVersion\":1}";
+        mvc.perform(patch(review + "/verification-status").header(HttpHeaders.AUTHORIZATION, authorization)
+                        .contentType(MediaType.APPLICATION_JSON).content(rejection))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.rejectedReason").value("Missing certificate"))
+                .andExpect(jsonPath("$.data.reviewedAt").isNotEmpty());
+        mvc.perform(patch(review + "/verification-status").header(HttpHeaders.AUTHORIZATION, authorization)
+                        .contentType(MediaType.APPLICATION_JSON).content(rejection))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/expert/me/verification-status").header(HttpHeaders.AUTHORIZATION, bearer(expert.getUser())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.verification_request.verification_status").value("REJECTED"))
+                .andExpect(jsonPath("$.data.verification_request.rejected_reason").value("Missing certificate"));
+        mvc.perform(patch(review + "/verification-status").header(HttpHeaders.AUTHORIZATION, authorization)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"verificationStatus\":\"APPROVED\",\"expectedVersion\":1}"))
                 .andExpect(status().isConflict());
         mvc.perform(get(review + "/verification-history").header(HttpHeaders.AUTHORIZATION, authorization))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1))
@@ -186,7 +203,7 @@ public class BackendApplicationTests {
     }
 
     @Test
-    void adminCanDownloadAnExpertsDocumentForTheMatchingProfile(@TempDir Path uploadDir) throws Exception {
+    void adminCanDownloadAnExpertsDocumentForTheMatchingProfile() throws Exception {
         User admin = createUser(UserTypeEnum.ADMIN, "document-reviewer");
         ExpertProfile expert = createExpert("document-owner", VerificationStatusEnum.PENDING);
         ExpertProfile other = createExpert("other-owner", VerificationStatusEnum.PENDING);
@@ -264,7 +281,9 @@ public class BackendApplicationTests {
     private ExpertProfile createExpert(String name, VerificationStatusEnum verificationStatus) {
         return experts.save(ExpertProfile.builder().user(createUser(UserTypeEnum.EXPERT, name))
                 .specialty("construction").businessName("Expert Company").experienceYears(3).verificationStatus(verificationStatus)
-                .isVerified(verificationStatus == VerificationStatusEnum.APPROVED).build());
+                .isVerified(verificationStatus == VerificationStatusEnum.APPROVED)
+                .reviewVersion(verificationStatus == VerificationStatusEnum.PENDING ? 1L : 0L)
+                .reviewDocumentsCurrent(verificationStatus == VerificationStatusEnum.PENDING).build());
     }
 
     private User createUser(UserTypeEnum type, String name) {

@@ -4,8 +4,8 @@ import com.capdi.backend.domain.expert.entity.ExpertProfile;
 import com.capdi.backend.domain.expert.entity.MembershipGradeEnum;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
@@ -20,17 +20,25 @@ import java.util.Optional;
 
 public interface ExpertProfileRepository extends JpaRepository<ExpertProfile, Long> {
 
+    interface VerificationStatusCount {
+        VerificationStatusEnum getVerificationStatus();
+        Long getProfileCount();
+    }
+
+    @Query("select p.verificationStatus as verificationStatus, count(p) as profileCount " +
+            "from ExpertProfile p group by p.verificationStatus")
+    List<VerificationStatusCount> countGroupedByVerificationStatus();
+
     @Override
     @EntityGraph(attributePaths = "user")
     Page<ExpertProfile> findAll(Pageable pageable);
 
     Optional<ExpertProfile> findByUserId(Long userId);
-    List<ExpertProfile> findByUserIdIn(Collection<Long> userIds);
 
     @EntityGraph(attributePaths = "user")
     List<ExpertProfile> findAllByMembershipGradeInAndVerificationStatusAndIsVerifiedTrue(
-            Collection<MembershipGradeEnum> membershipGrades,
-            VerificationStatusEnum verificationStatus);
+            Collection<MembershipGradeEnum> membershipGrades, VerificationStatusEnum verificationStatus);
+    List<ExpertProfile> findByUserIdIn(Collection<Long> userIds);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from ExpertProfile p where p.user.id = :userId")
@@ -62,7 +70,6 @@ public interface ExpertProfileRepository extends JpaRepository<ExpertProfile, Lo
             """)
     List<ExpertProfile> findAllForAdmin(@Param("status") VerificationStatusEnum status,
                                          @Param("keyword") String keyword);
-
     @Modifying(flushAutomatically = true)
     @Query("UPDATE ExpertProfile p SET p.selectedCount = p.selectedCount + 1, p.updatedAt = :updatedAt " +
             "WHERE p.id = :profileId AND p.verificationStatus = :approved")

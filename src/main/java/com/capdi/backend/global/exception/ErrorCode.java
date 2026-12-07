@@ -60,6 +60,7 @@ public enum ErrorCode {
     VERIFICATION_REQUIREMENT_NOT_MET(HttpStatus.BAD_REQUEST, "인증 신청 조건을 확인해주세요."),
     INVALID_ADMIN_VERIFICATION_DECISION(HttpStatus.BAD_REQUEST, "승인 또는 반려를 선택해주세요."),
     EXPERT_VERIFICATION_REJECT_REASON_REQUIRED(HttpStatus.BAD_REQUEST, "반려 사유를 입력해주세요."),
+    EXPERT_VERIFICATION_STALE(HttpStatus.CONFLICT, "신청본이 변경되었습니다. 최신 심사 정보를 다시 조회해주세요."),
     EXPERT_VERIFICATION_NOT_PENDING(HttpStatus.CONFLICT, "심사 대기 중인 전문가만 승인하거나 반려할 수 있습니다."),
 
     // 토큰

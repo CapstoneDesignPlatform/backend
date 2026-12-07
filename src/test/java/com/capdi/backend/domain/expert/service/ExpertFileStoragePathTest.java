@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -116,6 +117,21 @@ class ExpertFileStoragePathTest {
             assertThat(legacyFile.getFilePath()).isEqualTo(legacyPath.toAbsolutePath().toString());
             assertThat(configuredRoot).doesNotExist();
         });
+    }
+
+    @Test
+    void adminReaderStaysInsideConfiguredRootAndRejectsTraversalAndOversize() throws IOException {
+        Path root = Files.createDirectory(temporaryDirectory.resolve("uploads"));
+        Path inside = Files.write(root.resolve("inside.pdf"), new byte[]{1, 2, 3});
+        Path outside = Files.write(temporaryDirectory.resolve("outside.pdf"), new byte[]{4});
+        var storage = new ExpertFileStorage(root.toString());
+        assertThat(storage.readReviewDocument(inside.toString(), "inside.pdf", 3)).containsExactly(1, 2, 3);
+        assertThatThrownBy(() -> storage.readReviewDocument(outside.toString(), "outside.pdf", 3))
+                .isInstanceOf(java.nio.file.NoSuchFileException.class);
+        assertThatThrownBy(() -> storage.readReviewDocument(root.resolve("../outside.pdf").toString(), "outside.pdf", 3))
+                .isInstanceOf(java.nio.file.NoSuchFileException.class);
+        assertThatThrownBy(() -> storage.readReviewDocument(inside.toString(), "inside.pdf", 2))
+                .isInstanceOf(IOException.class);
     }
 
     private ApplicationContextRunner contextRunner(Map<String, Object> environmentVariables) throws IOException {
