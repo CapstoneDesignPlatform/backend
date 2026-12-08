@@ -40,21 +40,58 @@ public class FinancialWorkflowPersistenceService {
  private final ObjectMapper mapper;private final EntityManager em;private final Clock clock;
  public record Run(Long operation,String token,FinancialGateway.Command command,String externalId,boolean execute) {}
 
+ public record BankOption(String code,String name) {}
+ public record AccountSettings(boolean registration_enabled,boolean change_allowed,boolean payout_provider_available,List<BankOption> banks) {}
+ private static final List<BankOption> ACCOUNT_BANKS=List.of(
+  new BankOption("KB","KB국민은행"),new BankOption("SHINHAN","신한은행"),new BankOption("WOORI","우리은행"),
+  new BankOption("HANA","하나은행"),new BankOption("NH","NH농협은행"),new BankOption("IBK","IBK기업은행"),
+  new BankOption("KAKAO","카카오뱅크"),new BankOption("TOSS","토스뱅크"),new BankOption("KBANK","케이뱅크"),
+  new BankOption("BUSAN","부산은행"),new BankOption("KYONGNAM","경남은행"),new BankOption("KWANGJU","광주은행"),
+  new BankOption("JEONBUK","전북은행"),new BankOption("JEJU","제주은행"),new BankOption("IM","iM뱅크"),
+  new BankOption("SC","SC제일은행"),new BankOption("CITI","한국씨티은행"),new BankOption("SUHYUP","수협은행"),
+  new BankOption("POST","우체국"),new BankOption("SAEMAUL","새마을금고"),new BankOption("SHINHYUP","신협"),
+  new BankOption("KDB","KDB산업은행"));
+ public AccountSettings accountSettings(Long user) {
+  role(user,"EXPERT",false);Long expert=profile(user);
+  boolean enabled=policy.sensitiveCollectionApproved() && vault.available();
+  var latest=accounts.findFirstByExpertProfileIdOrderByAccountRevisionDesc(expert);
+  return new AccountSettings(enabled,enabled && latest.map(this::accountChangeAllowed).orElse(true),
+   gateway.canSubmit(FinancialGateway.Kind.PAYOUT),ACCOUNT_BANKS);
+ }
+ private boolean accountChangeAllowed(ExpertSettlementAccount account) {
+  return operations.findByAccountIdAndKindAndStateIn(account.getId(),FinancialGateway.Kind.PAYOUT,
+   List.of(FinancialOperation.State.REQUESTED,FinancialOperation.State.PENDING,FinancialOperation.State.UNKNOWN,FinancialOperation.State.BLOCKED))
+   .stream().noneMatch(FinancialOperation::isSubmitClaimed);
+ }
+ private FinancialWorkflowResponse accountView(ExpertSettlementAccount account) {
+  var detail=parse(vault.open("account:"+account.getExpertProfileId()+":"+account.getAccountRevision(),account.getEncryptedDetails()));
+  return FinancialWorkflowResponse.account(account).toBuilder().bank(detail.path("bank").asText())
+   .holder(detail.path("holder").asText()).contactName(detail.path("contactName").asText())
+   .contactEmail(detail.path("contactEmail").asText()).contactPhone(detail.path("contactPhone").asText()).build();
+ }
  @Transactional
  public FinancialWorkflowResponse saveAccount(Long user,FinancialWorkflowRequests.Account request) {
   role(user,"EXPERT",true);sensitive();Long expert=profile(user);
+  if(ACCOUNT_BANKS.stream().noneMatch(bank->bank.code().equals(request.bank())))throw invalid();
   var old=accounts.findFirstByExpertProfileIdOrderByAccountRevisionDesc(expert);
-  if(old.isPresent() && !operations.findByAccountIdAndKindAndStateIn(old.get().getId(),FinancialGateway.Kind.PAYOUT,
-    List.of(FinancialOperation.State.REQUESTED,FinancialOperation.State.PENDING,FinancialOperation.State.UNKNOWN,FinancialOperation.State.BLOCKED)).stream().noneMatch(FinancialOperation::isSubmitClaimed))throw conflict();
-  long revision=old.map(a->a.getAccountRevision()+1).orElse(1L);
-  String raw=json(mapper.valueToTree(request));String number=request.number();
+  ObjectNode payload=mapper.valueToTree(request);payload.remove("expected_revision");
+  String raw=json(payload);String number=request.number();
+  if(old.isPresent()) {
+   ObjectNode prior=(ObjectNode)parse(vault.open("account:"+expert+":"+old.get().getAccountRevision(),old.get().getEncryptedDetails()));
+   prior.remove("expected_revision");
+   if(prior.equals(payload))return accountView(old.get()); // Lost responses and double clicks do not create revisions.
+   if(!accountChangeAllowed(old.get()))throw conflict();
+  }
+  long current=old.map(ExpertSettlementAccount::getAccountRevision).orElse(0L);
+  if(request.expectedRevision()!=null && request.expectedRevision()!=current)throw stale();
+  long revision=current+1;
   var a=accounts.saveAndFlush(ExpertSettlementAccount.create(expert,revision,"****"+number.substring(number.length()-4),
     vault.seal("account:"+expert+":"+revision,raw)));
-  return FinancialWorkflowResponse.account(a);
+  return accountView(a);
  }
  public FinancialWorkflowResponse readAccount(Long user,Long account) {
   role(user,"EXPERT",false);var a=accounts.findById(account).orElseThrow(this::missing);
-  if(!a.getExpertProfileId().equals(profile(user)))throw forbidden();return FinancialWorkflowResponse.account(a);
+  if(!a.getExpertProfileId().equals(profile(user)))throw forbidden();return accountView(a);
  }
  @Transactional
  public FinancialWorkflowResponse preparePartner(Long user,FinancialWorkflowRequests.Enrollment request,String rawKey) {
@@ -91,6 +128,17 @@ public class FinancialWorkflowPersistenceService {
   var b=balance(p);
   var draft=settlementDrafts.findByPaymentId(payment).orElseGet(()->settlementDrafts.saveAndFlush(PaymentSettlementDraft.create(p)));
   return FinancialWorkflowResponse.balance(b,draft);
+ }
+ /** Called inside the locked service-receipt transaction. Never approves or submits a payout. */
+ @Transactional
+ public void initializeAfterReceipt(Long announcementId, long selectionRound) {
+  completionGuard.requireCompleted(announcementId);
+  for (var p : payments.findByAnnouncementAndRoundForUpdate(announcementId, selectionRound)) {
+   if (p.getStatus() != PaymentStatus.PAID) continue;
+   balance(p); // Existing opening ledger and immutable fee snapshot, idempotent under payment lock.
+   if (settlementDrafts.findByPaymentId(p.getId()).isEmpty())
+    settlementDrafts.saveAndFlush(PaymentSettlementDraft.create(p));
+  }
  }
  public FinancialWorkflowResponse readBalance(Long admin,Long payment) {
   role(admin,"ADMIN",false);var b=balances.findByPaymentId(payment).orElseThrow(this::missing);
@@ -440,7 +488,7 @@ public class FinancialWorkflowPersistenceService {
  public boolean payoutProviderAvailable() { return gateway.canSubmit(FinancialGateway.Kind.PAYOUT); }
 
  public List<FinancialWorkflowResponse> accountHistory(Long user){
-  role(user,"EXPERT",false);return accounts.findByExpertProfileIdOrderByAccountRevisionDesc(profile(user)).stream().map(FinancialWorkflowResponse::account).toList();
+  role(user,"EXPERT",false);return accounts.findByExpertProfileIdOrderByAccountRevisionDesc(profile(user)).stream().map(this::accountView).toList();
  }
  public List<FinancialHistoryResponse.Audit> auditHistory(Long admin,Long operation){
   readAdmin(admin,operation);return audits.findByOperationIdOrderByIdAsc(operation).stream().map(FinancialHistoryResponse.Audit::from).toList();

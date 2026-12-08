@@ -6,7 +6,7 @@ import lombok.*;
 import java.math.BigDecimal;
 import java.time.*;
 
-@Getter @Builder
+@Getter @Builder(toBuilder=true)
 public class FinancialWorkflowResponse {
  private Long id;
  private String type;
@@ -32,6 +32,10 @@ public class FinancialWorkflowResponse {
  @JsonProperty("nts_state") private FinancialGateway.NtsState ntsState;
  @JsonProperty("account_revision") private Long accountRevision;
  @JsonProperty("masked_number") private String maskedNumber;
+ private String bank,holder;
+ @JsonProperty("contact_name") private String contactName;
+ @JsonProperty("contact_email") private String contactEmail;
+ @JsonProperty("contact_phone") private String contactPhone;
  @JsonProperty("kyc_verified") private Boolean kycVerified;
  private BigDecimal gross,refunded,net,platform,expert,reserved,paid,available,recoverable,amount,supply,vat,total;
  @JsonProperty("legally_issued") private Boolean legallyIssued;

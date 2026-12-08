@@ -1,0 +1,158 @@
+PortOne V2 TEST 결제 운영 환경 적용 결과
+적용일: 2026-12-07 (UTC)
+
+1. 적용 방식
+사용자 요청에 따라 별도 TEST 백엔드 없이 기존 prod 백엔드에 PortOne TEST 결제를 활성화했다.
+Spring 프로필은 prod이며 PortOne 환경은 SANDBOX이다.
+기존 운영 DB를 사용하므로 향후 TEST 결제의 서비스 상태 변경과 결제 기록도 운영 DB에 반영된다.
+
+2. 변경 파일
+- docker-compose.yml
+  PAYMENT_PORTONE_ENABLED=true
+  PAYMENT_PORTONE_SANDBOX_APPROVED=true
+  PAYMENT_PORTONE_ENVIRONMENT=SANDBOX
+  PAYMENT_PORTONE_WEBHOOK_ENABLED=false
+  PAYMENT_PORTONE_EGRESS_PROXY_HOST=portone-egress-proxy
+  PAYMENT_PORTONE_EGRESS_PROXY_PORT=3128
+  프록시 health 확인 후 백엔드가 시작하도록 의존성 추가.
+- deploy/portone/squid.conf
+  api.portone.io:443에 대한 HTTPS CONNECT만 허용.
+  나머지 목적지는 차단하며 TLS를 복호화하지 않음.
+  결제 요청 경로가 로그에 남지 않도록 access log 비활성화.
+- 프록시 이미지는 내려받은 이미지의 SHA256 digest로 고정.
+
+3. 인증정보
+기존 /home/ubuntu/secrets의 파일을 사용했다.
+Store ID와 Channel Key는 기존 YAML import를 통해 로딩한다.
+Secret 마운트는 /run/secrets/portone에 읽기 전용으로 유지했다.
+원본 identifiers YAML의 비활성 기본값은 변경하지 않고 Compose 환경변수로 덮어썼다.
+이 보고서와 Git 관리 설정 파일에 인증정보 원문을 추가하지 않았다.
+
+4. 배포 및 검증 결과
+- 프록시 컨테이너: backend-portone-egress-proxy-1, healthy.
+- 프록시 포트는 호스트에 공개하지 않음.
+- 기존 capdi-backend를 동일 애플리케이션 이미지로 재생성하여 설정 반영.
+- prod 프로필과 SANDBOX 환경변수의 실제 컨테이너 적용 확인.
+- /api/actuator/health 응답: HTTP 200, status=UP.
+- 백엔드 Started BackendApplication 로그 확인.
+- DB 스키마 버전 40, 추가 마이그레이션 없음.
+- 백엔드 컨테이너에서 프록시를 통한 읽기 전용 TEST 결제 목록 조회: HTTP 200.
+- 조회된 기존 결제 1건: PAID.
+- Store 일치, Channel Key 일치, channel.type=TEST 확인.
+- 다른 도메인에 대한 프록시 CONNECT 요청: HTTP 403 차단 확인.
+- Compose 설정 문법, Squid 설정 문법 및 git diff --check 통과.
+
+5. 검증 범위와 남은 작업
+이번 검증은 읽기 전용 GET 조회이며 새 결제 생성 또는 취소는 수행하지 않았다.
+프론트 PortOne 결제창 연결 및 새 TEST 결제부터 DB 완료 반영까지의 전체 흐름 검증은 별도 작업이다.
+Webhook은 비활성 상태다.
+파일 접근 권한 정비와 최신 인증 파일 동일성 확인은 이번 변경 범위에 포함하지 않았다.
+
+6. 복구 참고
+변경 전 Compose 백업: /tmp/portone-prod-before/docker-compose.yml
+기존 이미지 ID 기록: /tmp/portone-prod-before/container-image.txt
+복구 시 백업 Compose를 되돌리고 백엔드만 재생성하면 기존 PortOne 비활성 설정으로 돌아간다.
+
+=== 이전 점검 기록 (아래 내용은 적용 전 상태이며 현재 상태는 위 적용 결과를 따른다) ===
+
+PortOne V2 TEST 연동 점검 보고서
+점검일: 2026-12-07
+
+1. 결론
+
+인증 파일과 백엔드 연동 코드는 준비되어 있지만, 운영 환경과 분리된 TEST 실행 환경 및 필수 프록시 설정이 부족하다.
+이번 점검에서는 설정 변경, 재배포, PortOne API 호출을 수행하지 않았다.
+
+2. 준비된 항목
+
+- /home/ubuntu/secrets에 다음 인증 파일 3개가 존재한다.
+  portone_api_secret
+  portone-identifiers.local.yml
+  portone_webhook_secret
+- 파일 존재는 확인했지만, 팀원이 12월 5일 검증한 인증정보와 동일한지는 확인하지 않았다.
+- 실행 중인 백엔드에 인증 파일 디렉터리가 읽기 전용으로 마운트되어 있다.
+- 백엔드에 Secret 파일 로딩, SANDBOX 설정 검사, 결제창용 정보 제공, PortOne GET 조회를 통한 결제 검증 코드가 있다.
+- 현재 identifiers 설정은 enabled=false, sandbox-approved=false, environment=DISABLED이다. PortOne 연동은 비활성 상태다.
+
+3. 부족하거나 추가 확인이 필요한 항목
+
+[분리된 TEST 환경]
+현재 실행 중인 컨테이너는 prod 백엔드와 MySQL이다.
+별도 TEST Compose, 컨테이너, 포트, DB, 볼륨 및 네트워크 구성이 필요하다.
+운영 DB와 파일 저장소를 TEST 환경에서 공유하지 않도록 구성해야 한다.
+
+[필수 프록시]
+현재 코드는 PortOne 활성화 시 프록시 설정을 필수로 요구한다.
+팀원이 안내한 환경변수만 적용하면 프록시 설정 누락으로 애플리케이션 시작에 실패한다.
+프록시 서비스와 다음 환경변수 설정이 필요하다.
+PAYMENT_PORTONE_EGRESS_PROXY_HOST
+PAYMENT_PORTONE_EGRESS_PROXY_PORT
+현재 Compose에는 프록시 서비스가 없으며, 별도 외부 프록시의 가용성은 확인하지 않았다.
+
+[프론트 결제창 연결]
+/var/www/frontend/FrontEnd/src 및 package.json 검색에서 PortOne SDK와 requestPayment 호출을 찾지 못했다.
+사용자 결제 흐름을 완성하려면 결제창 호출과 백엔드 검증 API 연결이 필요하다.
+
+[현재 서버에서의 통신 검증]
+이번 점검에서는 PortOne API를 호출하지 않았다.
+분리된 TEST 컨테이너에서 DNS, 프록시, HTTPS 통신과 인증 성공 여부를 확인해야 한다.
+
+[결제 전체 과정 검증]
+팀원이 보고한 기존 TEST 결제의 HTTP 200 및 PAID 조회 성공만으로 새 결제 흐름 전체가 검증되지는 않는다.
+새 TEST 결제 생성, 서버 검증, DB 결제 완료 반영까지 확인해야 한다.
+
+[Secret 접근 권한]
+현재 인증 파일 권한은 644로 다른 로컬 사용자도 읽을 수 있다.
+컨테이너 실행 사용자가 읽을 수 있도록 유지하면서 파일과 디렉터리 접근 권한을 제한해야 한다.
+
+4. 현재 마운트 경로와 설정 방식
+
+현재 API Secret 경로:
+/run/secrets/portone/portone_api_secret
+
+현재 Webhook Secret 경로:
+/run/secrets/portone/portone_webhook_secret
+
+팀원 예시의 /run/secrets/portone_api_secret과 경로는 다르지만,
+현재 환경변수와 실제 마운트 경로가 일치하므로 경로 자체는 문제가 아니다.
+Store ID와 Channel Key는 portone-identifiers.local.yml을 Spring 설정으로 불러오는 구조다.
+따라서 반드시 환경변수 방식으로 변경할 필요는 없다.
+
+5. TEST 환경 활성화 시 필요한 설정
+
+PAYMENT_PORTONE_ENABLED=true
+PAYMENT_PORTONE_SANDBOX_APPROVED=true
+PAYMENT_PORTONE_ENVIRONMENT=SANDBOX
+PAYMENT_PORTONE_API_SECRET_FILE=/run/secrets/portone/portone_api_secret
+PAYMENT_PORTONE_WEBHOOK_ENABLED=false
+PAYMENT_PORTONE_EGRESS_PROXY_HOST=<TEST 환경에서 접근 가능한 프록시 호스트>
+PAYMENT_PORTONE_EGRESS_PROXY_PORT=<프록시 포트>
+
+Store ID와 Channel Key는 검증된 TEST 값을 YAML 또는 환경변수로 제공해야 한다.
+위 경로는 현재 프로젝트의 마운트 방식을 유지하는 경우의 예시다.
+기존 읽기 전용 GET 점검 프로필(portone-get-payments-probe)은
+프록시 호스트 portone-egress-proxy와 포트 3128을 요구한다.
+해당 프로필에는 별도의 읽기 전용 점검 조건과 API 요청 승인 플래그가 있다.
+
+6. Webhook
+
+초기에는 PAYMENT_PORTONE_WEBHOOK_ENABLED=false로 진행할 수 있다.
+추후 사용하려면 Secret 마운트 외에도 수신 URL 등록과 내부 이벤트 처리 설정을 확인해야 한다.
+현재 코드의 Webhook 수신 경로는 /webhooks/portone이다.
+
+7. 추가로 필요한 정보
+
+- 서버에 존재하는 인증 파일이 팀원이 검증한 최신 TEST 인증정보와 동일한지 확인.
+- 기존 PAID 조회를 재현할 TEST paymentId 및 해당 결제 금액.
+
+Secret 값을 채팅이나 Git 저장소에 추가할 필요는 없다.
+이 보고서에는 인증정보 원문을 포함하지 않았다.
+
+8. 권장 작업 순서
+
+1) 기존 서버 인증 파일의 최신 여부 확인.
+2) 운영 환경과 분리된 TEST Compose, DB, 볼륨 및 네트워크 구성.
+3) PortOne API 접근용 프록시 구성 및 TEST 전용 환경변수 적용.
+4) Secret 읽기 권한과 컨테이너 마운트 확인.
+5) TEST 환경에서 읽기 전용 PortOne API 호출 검증.
+6) 프론트 결제창 연결 후 새 TEST 결제부터 DB 반영까지 검증.

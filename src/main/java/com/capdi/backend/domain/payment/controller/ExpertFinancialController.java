@@ -12,6 +12,8 @@ import org.springframework.web.bind.annotation.*;
 @RestController @RequiredArgsConstructor @PreAuthorize("hasRole('EXPERT')") @RequestMapping("/expert/me")
 public class ExpertFinancialController {
  private final FinancialWorkflowPersistenceService service;
+ @GetMapping("/settlement-account-settings")
+ public ResponseEntity<ApiResponse<FinancialWorkflowPersistenceService.AccountSettings>> settings(@AuthenticationPrincipal CustomUserDetails u){return ResponseEntity.ok(ApiResponse.ok(service.accountSettings(u.getUserId())));}
  @PostMapping("/settlement-accounts")
  public ResponseEntity<ApiResponse<FinancialWorkflowResponse>> account(@AuthenticationPrincipal CustomUserDetails u,@Valid @RequestBody FinancialWorkflowRequests.Account body){return ResponseEntity.ok(ApiResponse.ok(service.saveAccount(u.getUserId(),body)));}
  @GetMapping("/settlement-accounts/{accountId}")
