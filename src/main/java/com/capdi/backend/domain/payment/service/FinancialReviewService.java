@@ -37,7 +37,7 @@ public class FinancialReviewService {
     }
     private FinancialReviewResponse createRefund(Long user,Long payment,String key,BigDecimal amount,boolean operational) {
         role(user,"CLIENT",true);var p=payment(payment,true);
-        if(!p.getClientUserId().equals(user))throw forbidden();
+        if(!java.util.Objects.equals(p.getClientUserId(),user))throw forbidden();
         if(amount==null || amount.signum()<=0 || amount.stripTrailingZeros().scale()>0
                 || amount.compareTo(p.getAmount())>0)throw new CustomException(ErrorCode.INVALID_INPUT);
         String hash=PaymentProcessingKeys.requestKey(key);
@@ -55,7 +55,7 @@ public class FinancialReviewService {
     }
     public FinancialReviewResponse readRefund(Long user,Long payment,Long refundId) {
         role(user,"CLIENT",false);var p=payment(payment,false);
-        if(!p.getClientUserId().equals(user))throw forbidden();
+        if(!java.util.Objects.equals(p.getClientUserId(),user))throw forbidden();
         var r=refunds.findById(refundId).orElseThrow(this::missing);
         if(!r.getPaymentId().equals(payment))throw missing();return refund(r);
     }

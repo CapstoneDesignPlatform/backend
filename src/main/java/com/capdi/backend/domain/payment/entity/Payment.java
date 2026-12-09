@@ -29,8 +29,9 @@ public class Payment extends BaseTimeEntity {
     private Long announcementId;
     @Column(name = "announcement_code", nullable = false, length = 50, updatable = false)
     private String announcementCode;
-    @Column(name = "client_user_id", nullable = false, updatable = false)
+    @Column(name = "client_user_id", updatable = false)
     private Long clientUserId;
+    @Column(name="guest_client_info_id",updatable=false) private Long guestClientInfoId;
     @Column(name = "expert_profile_id", nullable = false, updatable = false)
     private Long expertProfileId;
     @Column(nullable = false, precision = 15, scale = 2, updatable = false)
@@ -54,7 +55,15 @@ public class Payment extends BaseTimeEntity {
 
     public static Payment create(Long bidId, Long announcementId, String announcementCode, Long clientUserId,
                                  Long expertProfileId, BigDecimal amount, PaymentMethod method, long selectionRound) {
-        if (bidId == null || announcementId == null || announcementCode == null || clientUserId == null
+        if(clientUserId==null)throw new IllegalArgumentException("Member payer required");
+        return createForPayer(bidId,announcementId,announcementCode,clientUserId,null,expertProfileId,amount,method,selectionRound);
+    }
+    public static Payment createGuest(Long bidId,Long announcementId,String code,Long guestClientInfoId,Long expert,BigDecimal amount,PaymentMethod method,long round){
+        if(guestClientInfoId==null)throw new IllegalArgumentException("Guest payer required");
+        return createForPayer(bidId,announcementId,code,null,guestClientInfoId,expert,amount,method,round);
+    }
+    private static Payment createForPayer(Long bidId,Long announcementId,String announcementCode,Long clientUserId,Long guestClientInfoId,Long expertProfileId,BigDecimal amount,PaymentMethod method,long selectionRound){
+        if (bidId == null || announcementId == null || announcementCode == null || (clientUserId == null)==(guestClientInfoId == null)
                 || expertProfileId == null || method == null || selectionRound < 1 || amount == null || amount.signum() <= 0
                 || amount.stripTrailingZeros().scale() > 0 || amount.compareTo(new BigDecimal("9999999999999")) > 0) {
             throw new IllegalArgumentException("Invalid payment snapshot");
@@ -66,6 +75,7 @@ public class Payment extends BaseTimeEntity {
         payment.announcementId = announcementId;
         payment.announcementCode = announcementCode;
         payment.clientUserId = clientUserId;
+        payment.guestClientInfoId = guestClientInfoId;
         payment.expertProfileId = expertProfileId;
         payment.amount = amount.setScale(2);
         payment.currency = "KRW";

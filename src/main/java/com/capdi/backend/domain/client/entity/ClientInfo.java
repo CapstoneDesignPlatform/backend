@@ -67,12 +67,11 @@ public class ClientInfo extends BaseTimeEntity {
     }
 
     public boolean isComplete() {
-        return hasRequiredCompanyInfo(companyName, businessNumber, address);
+        return hasRequiredCompanyInfo(companyName, businessNumber);
     }
 
-    public static boolean hasRequiredCompanyInfo(String companyName, String businessNumber, String address) {
+    public static boolean hasRequiredCompanyInfo(String companyName, String businessNumber) {
         return companyName != null && !companyName.isBlank()
-                && businessNumber != null && !businessNumber.isBlank()
-                && address != null && !address.isBlank();
+                && businessNumber != null && !businessNumber.isBlank();
     }
 }

@@ -4,10 +4,9 @@ spring:
 
   servlet:
     multipart:
-      max-file-size: 10MB
+      max-file-size: 11MB
       max-request-size: 55MB
 
-  # 알림톡 안내 작업이 NHN 대기로 결제 폴러를 막지 않게 스레드 2개
   task:
     scheduling:
       pool:
@@ -73,8 +72,24 @@ springdoc:
 
 capdi:
   ocr:
+    local:
+      executable: ${CAPDI_TESSERACT_EXECUTABLE:tesseract}
+      tessdata-prefix: ${TESSDATA_PREFIX:}
     ai:
       enabled: ${CAPDI_OCR_AI_ENABLED:false}
+      external-documents-allowed: ${CAPDI_OCR_AI_EXTERNAL_DOCUMENTS_ALLOWED:false}
+      gemini:
+        enabled: ${CAPDI_OCR_AI_GEMINI_ENABLED:false}
+        project-id: ${CAPDI_GEMINI_PROJECT_ID:${GOOGLE_CLOUD_PROJECT:}}
+        location: ${CAPDI_GEMINI_LOCATION:us-central1}
+        model: ${CAPDI_GEMINI_MODEL:gemini-3.8-flash}
+        timeout: ${CAPDI_GEMINI_TIMEOUT:10s}
+      gemini-developer:
+        enabled: ${CAPDI_OCR_AI_GEMINI_DEVELOPER_ENABLED:false}
+        free-tier-confirmed: ${CAPDI_GEMINI_FREE_TIER_CONFIRMED:false}
+        model: ${CAPDI_GEMINI_DEVELOPER_MODEL:gemini-3.5-flash-lite}
+        timeout: ${CAPDI_GEMINI_DEVELOPER_TIMEOUT:10s}
+        daily-request-limit: ${CAPDI_GEMINI_DEVELOPER_DAILY_REQUEST_LIMIT:20}
 
 
 jwt:

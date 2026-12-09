@@ -28,8 +28,7 @@ public class PaymentWebhookPersistenceService {
     @Transactional(propagation=Propagation.REQUIRES_NEW,isolation=Isolation.READ_COMMITTED)
     public Receipt record(PaymentGateway.VerifiedEvent verified,String eventHash,String payloadHash) {
         var a=attempts.findByAttemptKey(verified.attemptKey()).orElseThrow(()->new CustomException(ErrorCode.PAYMENT_EVENT_INVALID));
-        Long owner=a.getPayment().getClientUserId();
-        if(!"CLIENT".equals(sources.userType(owner,true).orElse("")))throw invalid();
+        PaymentActor.internal(a.getPayment()).require(sources,true);
         var p=payments.lockById(a.getPayment().getId()).orElseThrow(this::invalid);em.refresh(p,LockModeType.PESSIMISTIC_WRITE);
         em.refresh(a,LockModeType.PESSIMISTIC_WRITE);
         if(!p.ownsAttempt(a.getId()) || !a.reference().identity().equals(verified.identity())

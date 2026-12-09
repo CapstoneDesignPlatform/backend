@@ -50,6 +50,7 @@ public class SecurityConfig {
                                 "/admin/login",
                                 "/admin/login/otp"
                         ).permitAll()
+                        .requestMatchers("/guest/announcements/*/payments", "/guest/announcements/*/payment-context", "/guest/payments/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/experts", "/experts/*").permitAll()
                         .requestMatchers("/admin/**").hasRole("ADMIN")
                         .requestMatchers("/expert/**").hasRole("EXPERT")

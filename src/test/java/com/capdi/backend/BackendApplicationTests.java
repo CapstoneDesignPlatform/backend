@@ -11,6 +11,8 @@ import com.capdi.backend.domain.expert.repository.ExpertCertificateRepository;
 import com.capdi.backend.domain.expert.repository.ExpertFileRepository;
 import com.capdi.backend.domain.expert.repository.ExpertProfileRepository;
 import com.capdi.backend.domain.expert.repository.BusinessRegistrationInfoRepository;
+import com.capdi.backend.domain.expert.repository.BusinessVerificationRepository;
+import com.capdi.backend.domain.expert.dto.NtsBusinessResult;
 import com.capdi.backend.domain.user.entity.User;
 import com.capdi.backend.domain.user.entity.UserTypeEnum;
 import com.capdi.backend.domain.user.repository.UserRepository;
@@ -75,6 +77,7 @@ public class BackendApplicationTests {
     @Autowired ExpertFileRepository files;
     @Autowired ExpertCertificateRepository certificates;
     @Autowired BusinessRegistrationInfoRepository businessRegistrationInfos;
+    @Autowired BusinessVerificationRepository businessVerifications;
     @Autowired AnnouncementRepository announcements;
     @Autowired BidRepository bids;
 
@@ -265,6 +268,65 @@ public class BackendApplicationTests {
                 assertThat(row.getCell(4).getStringCellValue()).isEqualTo("2030-05-01");
             });
         }
+    }
+
+    @Test
+    void adminBusinessInfoIncludesPersistedNtsSummaryAndMarksChangedEvidenceStale() throws Exception {
+        User admin = createUser(UserTypeEnum.ADMIN, "nts-reviewer");
+        ExpertProfile expert = createExpert("nts-subject", VerificationStatusEnum.PENDING);
+        expert.applyVerification("construction");
+        Path storedFile = Files.writeString(uploadDir.resolve("nts-business.pdf"), "%PDF-synthetic");
+        ExpertFile file = files.save(ExpertFile.builder().expertProfile(expert).originalName("business.pdf")
+                .storedName("nts-business.pdf").filePath(storedFile.toString()).fileSize(Files.size(storedFile))
+                .mimeType(MimeTypeEnum.PDF).fileType(FileTypeEnum.BUSINESS_REGISTRATION)
+                .ocrStatus(OcrStatusEnum.SUCCEEDED).ocrRevision(3L).build());
+        BusinessRegistrationInfo info = businessRegistrationInfos.save(BusinessRegistrationInfo.builder()
+                .expertProfile(expert).file(file).businessNumber("123-45-67890")
+                .representativeName("Synthetic Representative").companyName("Synthetic Company")
+                .inputRevision(4L).build());
+        String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(Files.readAllBytes(storedFile)));
+        var verification = com.capdi.backend.domain.expert.entity.BusinessVerification.start(info.getId(),
+                com.capdi.backend.domain.expert.entity.BusinessVerification.Kind.VALIDATE, file.getId(), hash, 3L, 4L);
+        verification.finish(new NtsBusinessResult(NtsBusinessResult.Authenticity.MATCH,
+                NtsBusinessResult.BusinessState.ACTIVE, NtsBusinessResult.Failure.NONE), true, true);
+        businessVerifications.save(verification);
+
+        String path = "/admin/experts/" + expert.getUser().getId() + "/business-registration-info";
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer(admin)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.latestNtsVerification.kind").value("VALIDATE"))
+                .andExpect(jsonPath("$.data.latestNtsVerification.authenticity").value("MATCH"))
+                .andExpect(jsonPath("$.data.latestNtsVerification.businessState").value("ACTIVE"))
+                .andExpect(jsonPath("$.data.latestNtsVerification.validity").value("CURRENT"))
+                .andExpect(jsonPath("$.data.latestNtsVerification.fileId").value(file.getId()))
+                .andExpect(jsonPath("$.data.latestNtsVerification.ocrRevision").value(3))
+                .andExpect(jsonPath("$.data.latestNtsVerification.inputRevision").value(4))
+                .andExpect(jsonPath("$.data.latestNtsVerification.fileSha256").doesNotExist());
+
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer(expert.getUser())))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+
+        info.confirm("123-45-67890", "Synthetic Representative", "Updated Synthetic Company", null);
+        expert.invalidateReviewDocuments();
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, bearer(admin)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.latestNtsVerification.validity").value("STALE"));
+
+        ExpertProfile withoutHistory = createExpert("nts-no-history", VerificationStatusEnum.PENDING);
+        withoutHistory.applyVerification("construction");
+        Path noHistoryPath = Files.writeString(uploadDir.resolve("nts-no-history.pdf"), "%PDF-no-history");
+        ExpertFile noHistoryFile = files.save(ExpertFile.builder().expertProfile(withoutHistory).originalName("business.pdf")
+                .storedName("nts-no-history.pdf").filePath(noHistoryPath.toString()).fileSize(Files.size(noHistoryPath))
+                .mimeType(MimeTypeEnum.PDF).fileType(FileTypeEnum.BUSINESS_REGISTRATION).build());
+        businessRegistrationInfos.save(BusinessRegistrationInfo.builder().expertProfile(withoutHistory).file(noHistoryFile)
+                .businessNumber("123-45-67890").representativeName("Synthetic Representative")
+                .companyName("No History Company").build());
+        mvc.perform(get("/admin/experts/" + withoutHistory.getUser().getId() + "/business-registration-info")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(admin)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.latestNtsVerification").doesNotExist());
     }
 
     private void assertWorkbookRow(String route, String authorization, String firstCell) throws Exception {

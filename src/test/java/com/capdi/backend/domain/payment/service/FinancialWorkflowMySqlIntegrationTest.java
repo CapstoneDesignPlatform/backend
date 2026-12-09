@@ -111,6 +111,324 @@ class FinancialWorkflowMySqlIntegrationTest {
     @Autowired @org.springframework.beans.factory.annotation.Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping handlerMapping;
     @MockitoBean GoogleVisionOcrClient vision;@MockitoBean NtsHttpTransport nts;
     @LocalServerPort int port;
+    @Test void adminSettlementQueueFiltersBeforePaginationAndClosesOnlyAfterFullPayment() throws Exception {
+        var f=order(PaymentMethod.CARD);long attempt=ready(f);assertThat(confirm(f,attempt,"queue-payment").status()).isEqualTo(200);
+        long admin=newAdmin();
+        long announcement=jdbc.queryForObject("SELECT announcement_id FROM payments WHERE id=?",Long.class,f.payment());
+        jdbc.update("UPDATE announcement SET progress_step='STEP_6_RECEIVED' WHERE id=?",announcement);
+        assertThat(send(admin,UserTypeEnum.ADMIN,HttpMethod.POST,"/admin/payments/"+f.payment()+"/settlements",null,null).status()).isEqualTo(200);
+        long account=id(send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.POST,"/expert/me/settlement-accounts",
+            Map.of("bank","KB","number","000000123456","holder","Synthetic Person","contactName","Synthetic Person","contactEmail","synthetic@example.test","contactPhone","01000000000"),null));
+        String detailPath="/admin/settlement-queue/"+f.payment();
+        var detail=send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,detailPath,null,null);
+        assertThat(detail.status()).as(detail.body()).isEqualTo(200);
+        assertThat(detail.data().path("account").path("id").asLong()).isEqualTo(account);
+        assertThat(detail.data().path("account").path("masked_number").asText()).isEqualTo("****3456");
+        assertThat(detail.body()).doesNotContain("000000123456","encrypted_details");
+        assertThat(detail.data().path("blockers").toString()).contains("계좌 및 예금주");
+        assertThat(send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.GET,detailPath,null,null).status()).isEqualTo(403);
+        assertThat(send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/settlement-queue?status=INVALID",null,null).status()).isEqualTo(400);
+        var pending=send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/settlement-queue?status=PENDING&size=1",null,null);
+        assertThat(pending.status()).as(pending.body()).isEqualTo(200);
+        assertThat(pending.data().path("items").get(0).path("payment_id").asLong()).isEqualTo(f.payment());
+        new TransactionTemplate(manager).executeWithoutResult(tx->{var b=balancesFinance.findByPaymentId(f.payment()).orElseThrow();b.reserve(new BigDecimal("900"));balancesFinance.flush();});
+        assertThat(send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,detailPath,null,null).data().path("request").path("state").asText()).isEqualTo("PROCESSING");
+        var completeBefore=send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/settlement-queue?status=COMPLETED&size=1",null,null).data().path("total").asLong();
+        new TransactionTemplate(manager).executeWithoutResult(tx->{var b=balancesFinance.findByPaymentId(f.payment()).orElseThrow();b.paid(new BigDecimal("900"));balancesFinance.flush();});
+        var completed=send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/settlement-queue?status=COMPLETED&size=1",null,null);
+        assertThat(completed.status()).as(completed.body()).isEqualTo(200);
+        assertThat(completed.data().path("total").asLong()).isEqualTo(completeBefore+1);
+        assertThat(completed.data().path("items").get(0).path("state").asText()).isEqualTo("COMPLETED");
+        assertThat(completed.data().path("items").get(0).path("payment_id").asLong()).isEqualTo(f.payment());
+        new TransactionTemplate(manager).executeWithoutResult(tx->{var b=balancesFinance.findByPaymentId(f.payment()).orElseThrow();b.refund(new BigDecimal("100"));balancesFinance.flush();});
+        assertThat(send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,detailPath,null,null).data().path("request").path("state").asText()).isEqualTo("ON_HOLD");
+        assertThat(send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/settlement-queue?status=COMPLETED&size=1",null,null).data().path("total").asLong()).isEqualTo(completeBefore);
+        jdbc.update("UPDATE announcement SET progress_step='STEP_7_COMPLETED' WHERE id=?",announcement);
+        assertThat(send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,detailPath,null,null).status()).isEqualTo(200);
+        jdbc.update("UPDATE announcement SET progress_step='STEP_5_SERVICE_PERFORMED' WHERE id=?",announcement);
+        assertThat(send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,detailPath,null,null).status()).isEqualTo(404);
+    }
+
+    record SimulationFixture(Fixture order,long admin,long account,JsonNode detail) {}
+    SimulationFixture simulationFixture(boolean register) throws Exception {return simulationFixture(register,"1000");}
+    SimulationFixture simulationFixture(boolean register,String amount) throws Exception {
+        var f=order(PaymentMethod.CARD,amount);long attempt=ready(f);assertThat(confirm(f,attempt,"simulation-payment").status()).isEqualTo(200);
+        long admin=newAdmin();long announcement=jdbc.queryForObject("SELECT announcement_id FROM payments WHERE id=?",Long.class,f.payment());
+        jdbc.update("UPDATE announcement SET progress_step='STEP_6_RECEIVED' WHERE id=?",announcement);
+        assertThat(send(admin,UserTypeEnum.ADMIN,HttpMethod.POST,"/admin/payments/"+f.payment()+"/settlements",null,null).status()).isEqualTo(200);
+        long account=register?id(send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.POST,"/expert/me/settlement-accounts",
+            Map.of("bank","KB","number","000000123456","holder","Synthetic Person","contactName","Synthetic Person","contactEmail","synthetic@example.test","contactPhone","01000000000"),null)):0;
+        var detail=send(admin,UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/settlement-queue/"+f.payment(),null,null);
+        assertThat(detail.status()).as(detail.body()).isEqualTo(200);
+        return new SimulationFixture(f,admin,account,detail.data());
+    }
+    Map<String,Object> simulationBody(SimulationFixture f){return Map.of("expected_balance_version",f.detail().path("balance_version").asLong(),"account_id",f.account(),"expected_account_revision",1,"amount",900);}
+    @Test void sandboxSettlementCompletesWithoutProviderOrBankProofAndConcurrentRetriesAreIdempotent() throws Exception {
+        var f=simulationFixture(true);String path="/admin/settlement-queue/"+f.order().payment()+"/simulations";
+        assertThat(f.detail().path("simulation_available").asBoolean()).isTrue();
+        assertThat(f.detail().path("account").path("state").asText()).isEqualTo("UNVERIFIED");
+        assertThat(send(f.order().expert(),UserTypeEnum.EXPERT,HttpMethod.POST,path,simulationBody(f),null).status()).isEqualTo(403);
+        var pool=Executors.newFixedThreadPool(2);
+        Reply first,second;
+        try {
+            var one=pool.submit(()->send(f.admin(),UserTypeEnum.ADMIN,HttpMethod.POST,path,simulationBody(f),null));
+            var two=pool.submit(()->send(f.admin(),UserTypeEnum.ADMIN,HttpMethod.POST,path,simulationBody(f),null));
+            first=one.get(30,TimeUnit.SECONDS);second=two.get(30,TimeUnit.SECONDS);
+        }finally{pool.shutdownNow();}
+        long operation=id(first);assertThat(id(second)).isEqualTo(operation);
+        assertThat(first.data().path("simulated").asBoolean()).isTrue();
+        assertThat(first.data().path("type").asText()).isEqualTo("SIMULATED_PAYOUT");
+        assertThat(first.data().path("provider_environment").asText()).isEqualTo("SIMULATION");
+        assertThat(first.data().path("state").asText()).isEqualTo("SUCCEEDED");
+        assertThat(finance.submits).hasValue(0);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM financial_operations WHERE payment_id=? AND kind='PAYOUT'",Integer.class,f.order().payment())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT paid FROM settlement_balances WHERE payment_id=?",BigDecimal.class,f.order().payment())).isEqualByComparingTo("900");
+        assertThat(jdbc.queryForObject("SELECT reserved FROM settlement_balances WHERE payment_id=?",BigDecimal.class,f.order().payment())).isEqualByComparingTo("0");
+        assertThat(jdbc.queryForObject("SELECT state FROM expert_settlement_accounts WHERE id=?",String.class,f.account())).isEqualTo("UNVERIFIED");
+        assertThat(jdbc.queryForObject("SELECT kyc_verified FROM expert_settlement_accounts WHERE id=?",Boolean.class,f.account())).isFalse();
+        assertThat(jdbc.queryForObject("SELECT actor_id FROM financial_operation_audits WHERE operation_id=? AND action='SANDBOX_SIMULATED'",Long.class,operation)).isEqualTo(f.admin());
+        assertThat(jdbc.query("SELECT SUM(signed_amount) FROM financial_ledger_entries WHERE payment_id=? GROUP BY movement_key",(rs,n)->rs.getBigDecimal(1),f.order().payment())).allMatch(amount->amount.signum()==0);
+        assertThat(execute(f.admin(),operation).status()).isEqualTo(409);assertThat(finance.submits).hasValue(0);
+        var detail=send(f.admin(),UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/settlement-queue/"+f.order().payment(),null,null).data();
+        assertThat(detail.path("request").path("state").asText()).isEqualTo("COMPLETED");
+        assertThat(detail.path("request").path("simulated").asBoolean()).isTrue();
+        assertThat(detail.path("simulation_available").asBoolean()).isFalse();
+        String code=detail.path("request").path("announcement_code").asText();
+        var context=send(f.order().client(),UserTypeEnum.CLIENT,HttpMethod.GET,"/announcements/"+code+"/payment-context",null,null);
+        assertThat(context.status()).as(context.body()).isEqualTo(200);
+        assertThat(context.data().path("settlement").path("state").asText()).isEqualTo("PAID");
+        assertThat(context.data().path("settlement").path("simulated").asBoolean()).isTrue();
+        assertThat(send(f.order().expert(),UserTypeEnum.EXPERT,HttpMethod.GET,"/expert/me/settlements/"+f.order().payment(),null,null).data().path("simulated").asBoolean()).isTrue();
+    }
+    @ParameterizedTest @ValueSource(strings={"PRODUCTION","DISABLED"})
+    void sandboxSettlementRejectsNonTestPayments(String environment) throws Exception {
+        var f=simulationFixture(true);
+        jdbc.update("UPDATE payment_attempts SET environment=?,provider_transaction_id=CASE WHEN ?='DISABLED' THEN NULL ELSE provider_transaction_id END WHERE payment_id=?",environment,environment,f.order().payment());
+        String path="/admin/settlement-queue/"+f.order().payment();
+        assertThat(send(f.admin(),UserTypeEnum.ADMIN,HttpMethod.GET,path,null,null).data().path("simulation_available").asBoolean()).isFalse();
+        assertThat(send(f.admin(),UserTypeEnum.ADMIN,HttpMethod.POST,path+"/simulations",simulationBody(f),null).status()).isEqualTo(409);
+        assertThat(jdbc.queryForObject("SELECT paid FROM settlement_balances WHERE payment_id=?",BigDecimal.class,f.order().payment())).isEqualByComparingTo("0");
+        assertThat(finance.submits).hasValue(0);
+    }
+    @Test void sandboxSettlementRejectsStaleSnapshotsAmountsMissingAccountsAndHeldBalances() throws Exception {
+        var missing=simulationFixture(false);
+        assertThat(missing.detail().path("simulation_available").asBoolean()).isFalse();
+        var f=simulationFixture(true);String path="/admin/settlement-queue/"+f.order().payment()+"/simulations";
+        for(var field:List.of("expected_balance_version","expected_account_revision","amount")){
+            var body=new HashMap<>(simulationBody(f));body.put(field,field.equals("amount")?899:99);
+            assertThat(send(f.admin(),UserTypeEnum.ADMIN,HttpMethod.POST,path,body,null).status()).isEqualTo(409);
+        }
+        new TransactionTemplate(manager).executeWithoutResult(tx->{var b=balancesFinance.findByPaymentId(f.order().payment()).orElseThrow();b.hold();balancesFinance.flush();});
+        assertThat(send(f.admin(),UserTypeEnum.ADMIN,HttpMethod.POST,path,simulationBody(f),null).status()).isEqualTo(409);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM financial_operations WHERE payment_id=? AND kind='PAYOUT'",Integer.class,f.order().payment())).isZero();
+        assertThat(finance.submits).hasValue(0);
+    }
+
+    @Test void wholeWonSettlementIsReadyBeforeSandboxPayout() throws Exception {
+        var f=simulationFixture(true,"151515");String path="/admin/settlement-queue/"+f.order().payment();
+        assertThat(f.detail().path("request").path("state").asText()).isEqualTo("PENDING");
+        assertThat(f.detail().path("simulation_supported").asBoolean()).isTrue();
+        assertThat(f.detail().path("simulation_available").asBoolean()).isTrue();
+        assertThat(f.detail().path("simulation_platform_amount").decimalValue()).isEqualByComparingTo("15151");
+        assertThat(f.detail().path("simulation_amount").decimalValue()).isEqualByComparingTo("136364");
+        assertThat(jdbc.queryForObject("SELECT simulation_rounding FROM settlement_balances WHERE payment_id=?",Boolean.class,f.order().payment())).isFalse();
+        var body=new HashMap<>(simulationBody(f));body.put("amount",136364);
+        var result=send(f.admin(),UserTypeEnum.ADMIN,HttpMethod.POST,path+"/simulations",body,null);long operation=id(result);
+        assertThat(result.data().path("amount").decimalValue()).isEqualByComparingTo("136364");
+        assertThat(jdbc.queryForObject("SELECT simulation_rounding FROM settlement_balances WHERE payment_id=?",Boolean.class,f.order().payment())).isTrue();
+        var detail=send(f.admin(),UserTypeEnum.ADMIN,HttpMethod.GET,path,null,null).data();
+        assertThat(detail.path("request").path("state").asText()).isEqualTo("COMPLETED");
+        assertThat(detail.path("request").path("platform_amount").decimalValue()).isEqualByComparingTo("15151");
+        assertThat(detail.path("request").path("expert_amount").decimalValue()).isEqualByComparingTo("136364");
+        assertThat(detail.path("request").path("remaining").decimalValue()).isEqualByComparingTo("0");
+        assertThat(detail.path("request").path("simulated").asBoolean()).isTrue();
+        var completed=send(f.admin(),UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/settlement-queue?status=COMPLETED&page=0&size=100",null,null);
+        assertThat(completed.status()).isEqualTo(200);
+        assertThat(completed.data().path("items")).anyMatch(row->row.path("payment_id").asLong()==f.order().payment());
+        assertThat(jdbc.queryForObject("SELECT SUM(signed_amount) FROM financial_ledger_entries WHERE payment_id=? AND bucket='EXPERT_PAYABLE'",BigDecimal.class,f.order().payment())).isEqualByComparingTo("0");
+        assertThat(jdbc.queryForObject("SELECT SUM(signed_amount) FROM financial_ledger_entries WHERE payment_id=? AND bucket='PLATFORM_FEE'",BigDecimal.class,f.order().payment())).isEqualByComparingTo("15151");
+        assertThat(jdbc.query("SELECT SUM(signed_amount) FROM financial_ledger_entries WHERE payment_id=? GROUP BY movement_key",(rs,n)->rs.getBigDecimal(1),f.order().payment())).allMatch(amount->amount.signum()==0);
+        assertThat(finance.submits).hasValue(0);
+        assertThat(id(send(f.admin(),UserTypeEnum.ADMIN,HttpMethod.POST,path+"/simulations",body,null))).isEqualTo(operation);
+    }
+
+    record GuestOrder(String phone,String code,long bid,long clientInfo,long expert){}
+    GuestOrder guestPaymentFixture(String phone){
+        return new TransactionTemplate(manager).execute(tx->{
+            var info=clients.saveAndFlush(ClientInfo.builder().representativeName("Synthetic Guest").contact(phone)
+                .email("guest@example.test").companyName("Guest Company").businessNumber("1234567891").address("Synthetic Address").build());
+            var expert=users.saveAndFlush(User.builder().userType(UserTypeEnum.EXPERT).name("Synthetic Guest Expert").email(UUID.randomUUID()+"@example.test").phone("01000000000").build());
+            profiles.saveAndFlush(ExpertProfile.createDefault(expert,"Synthetic Expert"));
+            var a=announcements.saveAndFlush(Announcement.builder().clientInfo(info).announcementCode("GUEST-"+UUID.randomUUID())
+                .industry(IndustryTypeEnum.CONSTRUCTION).purpose(AnnouncementPurposeEnum.REQUIRED_LICENSE).jobType(JobTypeEnum.LICENSE)
+                .businessOwnerType(BusinessOwnerTypeEnum.CORPORATION).capital(new BigDecimal("1000000"))
+                .status(AnnouncementStatusEnum.CLOSED).progressStep(AnnouncementProgressStepEnum.STEP_3_EXPERT_SELECTION).selectionRound(1).build());
+            var bid=Bid.create(a,expert,new BigDecimal("1000"));bid.select(new BigDecimal("1000"));bids.saveAndFlush(bid);
+            return new GuestOrder(phone,a.getAnnouncementCode(),bid.getId(),info.getId(),expert.getId());
+        });
+    }
+    Reply guestPaymentRequest(String token,HttpMethod method,String route,Object body,String key)throws Exception{
+        var headers=new HttpHeaders();headers.setContentType(MediaType.APPLICATION_JSON);
+        if(token!=null)headers.set("X-Phone-Token",token);if(key!=null)headers.set("Idempotency-Key",key);
+        var r=http.exchange("http://127.0.0.1:"+port+"/api"+route,method,new HttpEntity<>(body,headers),String.class);
+        return new Reply(r.getStatusCode().value(),mapper.readTree(r.getBody()).path("data"),r.getBody());
+    }
+    Reply guestCapabilityRequest(String token,HttpMethod method,String route,Object body,String key)throws Exception{
+        var headers=new HttpHeaders();headers.setContentType(MediaType.APPLICATION_JSON);
+        if(token!=null)headers.set("X-Guest-Payment-Token",token);if(key!=null)headers.set("Idempotency-Key",key);
+        var r=http.exchange("http://127.0.0.1:"+port+"/api"+route,method,new HttpEntity<>(body,headers),String.class);
+        return new Reply(r.getStatusCode().value(),mapper.readTree(r.getBody()).path("data"),r.getBody());
+    }
+    Map<String,Object> guestPaymentBody(GuestOrder g){return Map.of("bid_id",g.bid(),"method","CARD");}
+    long createGuestPayment(GuestOrder g)throws Exception{
+        var r=guestPaymentRequest(jwt.generatePhoneToken(g.phone()),HttpMethod.POST,"/guest/announcements/"+g.code()+"/payments",guestPaymentBody(g),"guest-order");
+        assertThat(r.status()).as(r.body()).isEqualTo(201);return r.data().path("payment_id").asLong();
+    }
+    @Test void guestPaymentCanCreatePrepareConfirmAndReadAfterPhoneReauthenticationWithoutMemberAccount()throws Exception{
+        var g=guestPaymentFixture("01090000001");long userCount=users.count();String token=jwt.generatePhoneToken(g.phone());
+        long payment=createGuestPayment(g);String base="/guest/payments/"+payment;
+        var replay=guestPaymentRequest(token,HttpMethod.POST,"/guest/announcements/"+g.code()+"/payments",guestPaymentBody(g),"guest-order");
+        assertThat(replay.status()).isEqualTo(200);assertThat(replay.data().path("payment_id").asLong()).isEqualTo(payment);
+        assertThat(jdbc.queryForObject("SELECT client_user_id FROM payments WHERE id=?",Long.class,payment)).isNull();
+        assertThat(jdbc.queryForObject("SELECT guest_client_info_id FROM payments WHERE id=?",Long.class,payment)).isEqualTo(g.clientInfo());
+        var prepared=guestPaymentRequest(token,HttpMethod.POST,base+"/attempts",Map.of("method","CARD"),"guest-attempt");
+        assertThat(prepared.status()).as(prepared.body()).isEqualTo(200);long attempt=prepared.data().path("attempt_id").asLong();
+        assertThat(guestPaymentRequest(token,HttpMethod.POST,base+"/attempts",Map.of("method","CARD"),"guest-attempt").data().path("attempt_id").asLong()).isEqualTo(attempt);
+        var context=guestPaymentRequest(token,HttpMethod.GET,"/guest/announcements/"+g.code()+"/payment-context",null,null);
+        assertThat(context.status()).as(context.body()).isEqualTo(200);String pg=context.data().path("pg_payment_id").asText();
+        assertThat(pg).startsWith("capdi_");
+        var confirmed=guestPaymentRequest(token,HttpMethod.POST,base+"/attempts/"+attempt+"/confirmations",Map.of("confirmation_reference",pg),null);
+        assertThat(confirmed.status()).as(confirmed.body()).isEqualTo(200);assertThat(confirmed.data().path("payment_status").asText()).isEqualTo("PAID");
+        assertThat(guestPaymentRequest(token,HttpMethod.POST,base+"/attempts/"+attempt+"/confirmations",Map.of("confirmation_reference",pg),null).status()).isEqualTo(200);
+        assertThat(fake.prepares).hasValue(1);assertThat(fake.confirms).hasValue(1);
+        assertThat(jdbc.queryForObject("SELECT progress_step FROM announcement WHERE announcement_code=?",String.class,g.code())).isEqualTo("STEP_4_DIAGNOSIS_STARTED");
+        String renewed=jwt.generatePhoneToken(g.phone());
+        assertThat(guestPaymentRequest(renewed,HttpMethod.GET,"/guest/announcements/"+g.code()+"/payment-context",null,null).data().path("payment").path("status").asText()).isEqualTo("PAID");
+        assertThat(send(g.expert(),UserTypeEnum.EXPERT,HttpMethod.GET,"/announcements/"+g.code()+"/payment-context",null,null).status()).isEqualTo(200);
+        assertThat(users.count()).isEqualTo(userCount);
+    }
+    @Test void scopedGuestCapabilitiesSeparateReadOrderAndAttemptAndBindAnnouncement()throws Exception{
+        var g=guestPaymentFixture("01090000121");String phone=jwt.generatePhoneToken(g.phone());
+        String root="/announcements/guest/"+g.code()+"/payment";
+        var orderCapability=guestPaymentRequest(phone,HttpMethod.POST,root+"/order-capability",null,null);
+        var readCapability=guestPaymentRequest(phone,HttpMethod.POST,root+"/read-capability",null,null);
+        var attemptCapability=guestPaymentRequest(phone,HttpMethod.POST,root+"/attempt-capability",null,null);
+        assertThat(orderCapability.status()).isEqualTo(200);assertThat(orderCapability.data().path("scope").asText()).isEqualTo("PAYMENT_ORDER_CREATE");
+        assertThat(readCapability.data().path("scope").asText()).isEqualTo("PAYMENT_STATUS_READ");
+        assertThat(attemptCapability.data().path("scope").asText()).isEqualTo("PAYMENT_ATTEMPT_EXECUTE");
+        String orderToken=orderCapability.data().path("accessToken").asText();
+        String readToken=readCapability.data().path("accessToken").asText();
+        String attemptToken=attemptCapability.data().path("accessToken").asText();
+        String orders=root+"/orders";
+        assertThat(guestCapabilityRequest(readToken,HttpMethod.POST,orders,guestPaymentBody(g),"scoped-order").status()).isEqualTo(401);
+        var created=guestCapabilityRequest(orderToken,HttpMethod.POST,orders,guestPaymentBody(g),"scoped-order");
+        assertThat(created.status()).as(created.body()).isEqualTo(201);long payment=created.data().path("payment_id").asLong();
+        assertThat(guestCapabilityRequest(attemptToken,HttpMethod.POST,orders,guestPaymentBody(g),"wrong-scope").status()).isEqualTo(401);
+        assertThat(guestCapabilityRequest(readToken,HttpMethod.GET,orders+"/"+payment,null,null).status()).isEqualTo(200);
+        assertThat(guestCapabilityRequest(readToken,HttpMethod.GET,"/announcements/guest/OTHER/payment/orders/"+payment,null,null).status()).isEqualTo(404);
+        var prepared=guestCapabilityRequest(attemptToken,HttpMethod.POST,orders+"/"+payment+"/attempts",Map.of("method","CARD"),"scoped-attempt");
+        assertThat(prepared.status()).as(prepared.body()).isEqualTo(200);long attempt=prepared.data().path("attempt_id").asLong();
+        assertThat(guestCapabilityRequest(readToken,HttpMethod.GET,orders+"/"+payment+"/attempts/"+attempt,null,null).status()).isEqualTo(401);
+        assertThat(guestCapabilityRequest(attemptToken,HttpMethod.GET,orders+"/"+payment+"/attempts/"+attempt,null,null).status()).isEqualTo(200);
+    }
+    @Test void guestPaymentRejectsWrongPhoneMemberTokenExpiredTokenAndOtherPaymentIds()throws Exception{
+        var g=guestPaymentFixture("01090000002");long payment=createGuestPayment(g);String base="/guest/payments/"+payment;
+        String wrong=jwt.generatePhoneToken("01090000003");
+        assertThat(guestPaymentRequest(wrong,HttpMethod.GET,base,null,null).status()).isEqualTo(403);
+        assertThat(guestPaymentRequest(wrong,HttpMethod.POST,base+"/attempts",Map.of("method","CARD"),"wrong-attempt").status()).isEqualTo(403);
+        assertThat(guestPaymentRequest(wrong,HttpMethod.GET,base+"/attempts/999/checkout",null,null).status()).isEqualTo(403);
+        assertThat(guestPaymentRequest(wrong,HttpMethod.POST,base+"/attempts/999/confirmations",Map.of("confirmation_reference","wrong"),null).status()).isEqualTo(403);
+        assertThat(guestPaymentRequest(wrong,HttpMethod.POST,base+"/attempts/999/reconciliations",null,null).status()).isEqualTo(403);
+        assertThat(guestPaymentRequest(null,HttpMethod.GET,base,null,null).status()).isEqualTo(401);
+        assertThat(guestPaymentRequest(jwt.generateToken(g.expert(),UserTypeEnum.EXPERT),HttpMethod.GET,base,null,null).status()).isEqualTo(401);
+        var key=(javax.crypto.SecretKey)org.springframework.test.util.ReflectionTestUtils.getField(jwt,"phoneKey");
+        String expired=io.jsonwebtoken.Jwts.builder().subject(g.phone()).claim("typ","PHONE").expiration(new java.util.Date(1)).signWith(key).compact();
+        assertThat(guestPaymentRequest(expired,HttpMethod.GET,base,null,null).status()).isEqualTo(401);
+        var member=order(PaymentMethod.CARD);
+        assertThat(send(member.client(),UserTypeEnum.CLIENT,HttpMethod.GET,"/payments/"+payment,null,null).status()).isEqualTo(403);
+        assertThat(guestPaymentRequest(jwt.generatePhoneToken("01000000000"),HttpMethod.GET,"/guest/payments/"+member.payment(),null,null).status()).isEqualTo(403);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM payment_attempts WHERE payment_id=?",Integer.class,payment)).isZero();
+    }
+    @Test void guestPaymentConcurrentOrdersShareOnePaymentAndConflictingIdempotencyKeyIsRejected()throws Exception{
+        var g=guestPaymentFixture("01090000004");String token=jwt.generatePhoneToken(g.phone());String route="/guest/announcements/"+g.code()+"/payments";
+        var pool=Executors.newFixedThreadPool(2);Reply a,b;
+        try{var one=pool.submit(()->guestPaymentRequest(token,HttpMethod.POST,route,guestPaymentBody(g),"concurrent-guest"));var two=pool.submit(()->guestPaymentRequest(token,HttpMethod.POST,route,guestPaymentBody(g),"concurrent-guest"));a=one.get(30,TimeUnit.SECONDS);b=two.get(30,TimeUnit.SECONDS);}finally{pool.shutdownNow();}
+        assertThat(a.status()).as(a.body()).isIn(200,201);assertThat(b.status()).as(b.body()).isIn(200,201);
+        assertThat(a.data().path("payment_id").asLong()).isEqualTo(b.data().path("payment_id").asLong());
+        assertThat(guestPaymentRequest(token,HttpMethod.POST,route,Map.of("bid_id",g.bid()+999,"method","CARD"),"concurrent-guest").status()).isEqualTo(409);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM payments WHERE guest_client_info_id=?",Integer.class,g.clientInfo())).isEqualTo(1);
+    }
+    @Test void guestPaymentWorkerAndWebhookRecoverWithoutPhoneSessionOrDuplicateCharge()throws Exception{
+        var g=guestPaymentFixture("01090000005");String token=jwt.generatePhoneToken(g.phone());long payment=createGuestPayment(g);
+        long attempt=guestPaymentRequest(token,HttpMethod.POST,"/guest/payments/"+payment+"/attempts",Map.of("method","CARD"),"worker-attempt").data().path("attempt_id").asLong();
+        fake.confirmFunction=r->{throw new PaymentGateway.GatewayException(PaymentProcessingFailure.TIMEOUT);};
+        var uncertain=guestPaymentRequest(token,HttpMethod.POST,"/guest/payments/"+payment+"/attempts/"+attempt+"/confirmations",Map.of("confirmation_reference","synthetic-guest"),null);
+        assertThat(uncertain.status()).as(uncertain.body()).isEqualTo(200);assertThat(uncertain.data().path("payment_status").asText()).isEqualTo("UNKNOWN");
+        fake.fetchFunction=r->fake.publish(r,PaymentGateway.State.PAID);
+        assertThat(execution.reconcileInternal(attempt).getPaymentStatus()).isEqualTo(PaymentStatus.PAID);
+        assertThat(fake.confirms).hasValue(1);assertThat(fake.fetches).hasValue(1);
+        var other=guestPaymentFixture("01090000006");long second=createGuestPayment(other);
+        long secondAttempt=guestPaymentRequest(jwt.generatePhoneToken(other.phone()),HttpMethod.POST,"/guest/payments/"+second+"/attempts",Map.of("method","CARD"),"webhook-attempt").data().path("attempt_id").asLong();
+        var run=persistence.locate(secondAttempt);
+        byte[] payload=("guest-event|"+run.reference().attemptKey()+"|"+run.reference().orderId()).getBytes(StandardCharsets.UTF_8);
+        var receipt=webhooks.receive(Map.of("X-Test-Signature",List.of("SYNTHETIC_SIGNATURE")),payload);
+        webhooks.process(receipt.id());
+        assertThat(jdbc.queryForObject("SELECT status FROM payments WHERE id=?",String.class,second)).isEqualTo("PAID");
+        assertThat(webhooks.receive(Map.of("X-Test-Signature",List.of("SYNTHETIC_SIGNATURE")),payload).duplicate()).isTrue();
+        assertThat(fake.confirms).hasValue(1);
+    }
+    @Test void guestPaymentChangePreservesMemberPaymentFlow()throws Exception{
+        var f=order(PaymentMethod.CARD);long attempt=ready(f);assertThat(confirm(f,attempt,"member-regression").status()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT guest_client_info_id FROM payments WHERE id=?",Long.class,f.payment())).isNull();
+        assertThat(jdbc.queryForObject("SELECT status FROM payments WHERE id=?",String.class,f.payment())).isEqualTo("PAID");
+    }
+
+    long addressOptionalExpert(){return new TransactionTemplate(manager).execute(tx->{
+        var user=users.saveAndFlush(User.builder().userType(UserTypeEnum.EXPERT).name("Address Optional Expert").email(UUID.randomUUID()+"@example.test").phone("01000000000").build());
+        var profile=ExpertProfile.createDefault(user,"Address Optional Office");profile.updateVerificationStatus(VerificationStatusEnum.APPROVED,null);profiles.saveAndFlush(profile);return user.getId();
+    });}
+    Map<String,Object> addressOptionalCompany(){return new HashMap<>(Map.of("representativeName","Synthetic Client","contact","010-9000-0011","email","client@example.test","companyName","Address Optional Company","businessNumber","123-45-67891"));}
+    Map<String,Object> addressOptionalAnnouncement(){return Map.of("industry","CONSTRUCTION","purpose","ETC","businessOwnerType","CORPORATION","capital",1000000,"capitalScale",1000,"diagnosisReason","CAPITAL_CHANGE");}
+    @Test void addressOptionalGuestCanReceiveBidsUpdateCompanyCloseAndSelectExpert()throws Exception{
+        String token=jwt.generatePhoneToken("01090000011");var company=addressOptionalCompany();
+        var created=guestPaymentRequest(token,HttpMethod.POST,"/announcements/guest",Map.of("clientInfo",company,"announcement",addressOptionalAnnouncement()),null);
+        assertThat(created.status()).as(created.body()).isEqualTo(201);String code=created.data().path("announcement_code").asText();
+        assertThat(jdbc.queryForObject("SELECT progress_step FROM announcement WHERE announcement_code=?",String.class,code)).isEqualTo("STEP_2_BID_CLOSED");
+        long expert=addressOptionalExpert();var bid=send(expert,UserTypeEnum.EXPERT,HttpMethod.POST,"/expert/job-posts/"+code+"/bids",Map.of("bid_amount",1000),null);
+        assertThat(bid.status()).as(bid.body()).isEqualTo(201);long bidId=jdbc.queryForObject("SELECT id FROM bids WHERE announcement_code=?",Long.class,code);
+        company.put("address","");
+        assertThat(guestPaymentRequest(token,HttpMethod.PUT,"/announcements/guest/"+code+"/client-info",company,null).status()).isEqualTo(200);
+        var missingCompany=new HashMap<>(company);missingCompany.put("companyName","");
+        assertThat(guestPaymentRequest(token,HttpMethod.PUT,"/announcements/guest/"+code+"/client-info",missingCompany,null).status()).isEqualTo(409);
+        assertThat(guestPaymentRequest(token,HttpMethod.PATCH,"/announcements/guest/"+code+"/close",null,null).status()).isEqualTo(200);
+        var selected=guestPaymentRequest(token,HttpMethod.PATCH,"/announcements/guest/"+code+"/bids/"+bidId+"/select",Map.of("final_amount",1000),null);
+        assertThat(selected.status()).as(selected.body()).isEqualTo(200);
+        var paidOrder=guestPaymentRequest(token,HttpMethod.POST,"/guest/announcements/"+code+"/payments",Map.of("bid_id",bidId,"method","CARD"),"address-optional-order");
+        assertThat(paidOrder.status()).as(paidOrder.body()).isEqualTo(201);
+    }
+    @Test void addressOptionalMemberCanReceiveBidsAndClearAddressAfterBid()throws Exception{
+        long client=users.saveAndFlush(User.builder().userType(UserTypeEnum.CLIENT).name("Address Optional Client").email(UUID.randomUUID()+"@example.test").phone("01090000011").build()).getId();
+        var company=addressOptionalCompany();assertThat(send(client,UserTypeEnum.CLIENT,HttpMethod.POST,"/client-info",company,null).status()).isEqualTo(201);
+        var created=send(client,UserTypeEnum.CLIENT,HttpMethod.POST,"/announcements",addressOptionalAnnouncement(),null);
+        assertThat(created.status()).as(created.body()).isEqualTo(201);String code=created.data().path("announcement_code").asText();
+        assertThat(jdbc.queryForObject("SELECT progress_step FROM announcement WHERE announcement_code=?",String.class,code)).isEqualTo("STEP_2_BID_CLOSED");
+        long expert=addressOptionalExpert();assertThat(send(expert,UserTypeEnum.EXPERT,HttpMethod.POST,"/expert/job-posts/"+code+"/bids",Map.of("bid_amount",1000),null).status()).isEqualTo(201);
+        company.put("address","");assertThat(send(client,UserTypeEnum.CLIENT,HttpMethod.PUT,"/client-info",company,null).status()).isEqualTo(200);
+        assertThat(send(client,UserTypeEnum.CLIENT,HttpMethod.PATCH,"/announcements/"+code+"/close",null,null).status()).isEqualTo(200);
+    }
+    @Test void addressOptionalMigrationRepairsExistingOpenRequestsOnly()throws Exception{
+        var open=guestPaymentFixture("01090000012");var incomplete=guestPaymentFixture("01090000013");var selected=guestPaymentFixture("01090000014");
+        jdbc.update("UPDATE announcement SET status='ACTIVE',progress_step='STEP_1_REGISTERED' WHERE announcement_code IN (?,?)",open.code(),incomplete.code());
+        jdbc.update("UPDATE client_info SET address=NULL WHERE id=?",open.clientInfo());jdbc.update("UPDATE client_info SET company_name='' WHERE id=?",incomplete.clientInfo());
+        try(var connection=dataSource.getConnection()){
+            org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(connection,new org.springframework.core.io.ClassPathResource("db/migration/V45__make_client_address_optional_for_bidding.sql"));
+        }
+        assertThat(jdbc.queryForObject("SELECT progress_step FROM announcement WHERE announcement_code=?",String.class,open.code())).isEqualTo("STEP_2_BID_CLOSED");
+        assertThat(jdbc.queryForObject("SELECT progress_step FROM announcement WHERE announcement_code=?",String.class,incomplete.code())).isEqualTo("STEP_1_REGISTERED");
+        assertThat(jdbc.queryForObject("SELECT progress_step FROM announcement WHERE announcement_code=?",String.class,selected.code())).isEqualTo("STEP_3_EXPERT_SELECTION");
+        long expert=addressOptionalExpert();assertThat(send(expert,UserTypeEnum.EXPERT,HttpMethod.POST,"/expert/job-posts/"+open.code()+"/bids",Map.of("bid_amount",1000),null).status()).isEqualTo(201);
+    }
+
     record Fixture(long client,long expert,long payment) { }
     record Reply(int status,JsonNode data,String body) { }
     @BeforeEach void setup() throws Exception {
@@ -121,7 +439,8 @@ class FinancialWorkflowMySqlIntegrationTest {
         }
     }
     @AfterEach void noOtherExternalApis(){verifyNoInteractions(vision,nts);}
-    Fixture order(PaymentMethod method) throws Exception {
+    Fixture order(PaymentMethod method) throws Exception {return order(method,"1000");}
+    Fixture order(PaymentMethod method,String amount) throws Exception {
         long[] values=new TransactionTemplate(manager).execute(tx->{
             User client=users.saveAndFlush(User.builder().userType(UserTypeEnum.CLIENT).name("Synthetic Client")
                     .email(UUID.randomUUID()+"@example.test").phone("01000000000").build());
@@ -136,7 +455,7 @@ class FinancialWorkflowMySqlIntegrationTest {
                     .purpose(AnnouncementPurposeEnum.REQUIRED_LICENSE).jobType(JobTypeEnum.LICENSE)
                     .businessOwnerType(BusinessOwnerTypeEnum.CORPORATION).capital(new BigDecimal("1000000"))
                     .status(AnnouncementStatusEnum.CLOSED).progressStep(AnnouncementProgressStepEnum.STEP_3_EXPERT_SELECTION).selectionRound(1).build());
-            var b=Bid.create(a,expert,new BigDecimal("1000"));b.select(new BigDecimal("1000"));bids.saveAndFlush(b);
+            var b=Bid.create(a,expert,new BigDecimal(amount));b.select(new BigDecimal(amount));bids.saveAndFlush(b);
             return new long[]{client.getId(),expert.getId(),b.getId(),a.getId()};
         });
         String code=jdbc.queryForObject("SELECT announcement_code FROM announcement WHERE id=?",String.class,values[3]);
@@ -242,8 +561,10 @@ class FinancialWorkflowMySqlIntegrationTest {
   assertThat(jdbc.update("UPDATE announcement SET progress_step='STEP_7_COMPLETED' WHERE id=?",announcement)).isEqualTo(1);
  }
  long account(Fixture f) throws Exception {
+  long revision=jdbc.queryForObject("SELECT COUNT(*) FROM expert_settlement_accounts a JOIN expert_profiles e ON e.id=a.expert_profile_id WHERE e.user_id=?",Long.class,f.expert());
+  String number=String.format("%012d",123456L+revision);
   return id(send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.POST,"/expert/me/settlement-accounts",
-   Map.of("bank","KOOKMIN","number","000000123456","holder","Synthetic Person","contactName","Synthetic Person",
+   Map.of("bank","KB","number",number,"holder","Synthetic Person","contactName","Synthetic Person",
     "contactEmail","synthetic@example.test","contactPhone","01000000000"),null));
  }
  Reply execute(long admin,long operation) throws Exception {return send(admin,UserTypeEnum.ADMIN,HttpMethod.POST,"/admin/financial-operations/"+operation+"/execute",null,null);}
@@ -405,7 +726,7 @@ class FinancialWorkflowMySqlIntegrationTest {
   execute(r.admin(),op);assertThat(balance(r).path("paid").decimalValue()).isEqualByComparingTo("0");
   assertThat(balance(r).path("reserved").decimalValue()).isEqualByComparingTo("900");
   assertThat(send(r.fixture().expert(),UserTypeEnum.EXPERT,HttpMethod.POST,"/expert/me/settlement-accounts",
-    Map.of("bank","KOOKMIN","number","000000123456","holder","Synthetic Person","contactName","Synthetic Person","contactEmail","synthetic@example.test","contactPhone","01000000000"),null).status()).isEqualTo(409);
+    Map.of("bank","KB","number","000000123457","holder","Synthetic Person","contactName","Synthetic Person","contactEmail","synthetic@example.test","contactPhone","01000000000"),null).status()).isEqualTo(409);
   lookup(r.admin(),op);assertThat(balance(r).path("paid").decimalValue()).isEqualByComparingTo("900");
   execute(r.admin(),op);assertThat(finance.submits).hasValue(1);journalBalanced(r);
  }
@@ -565,7 +886,7 @@ class FinancialWorkflowMySqlIntegrationTest {
   long draftId=balance.path("settlement_draft_id").asLong();
   assertThat(draftId).isPositive();
   assertThat(balance.path("settlement_draft_state").asText()).isEqualTo("POLICY_HOLD");
-  assertThat(balance.path("fee_policy_version").asText()).isEqualTo("BASE_ALLOCATION_10_90_V1");
+  assertThat(balance.path("fee_policy_version").asText()).isEqualTo(SettlementPolicyV1.VERSION);
   assertThat(balance.path("platform_amount_snapshot").decimalValue()).isEqualByComparingTo("100.00");
   assertThat(balance.path("expert_amount_snapshot").decimalValue()).isEqualByComparingTo("900.00");
   assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM payment_settlement_drafts WHERE payment_id=?",Integer.class,f.payment())).isEqualTo(1);
@@ -701,7 +1022,7 @@ class FinancialWorkflowMySqlIntegrationTest {
   for(int i=0;i<8;i++){((MutableClock)clock).advance(4000);workflow.runDue();}
   assertThat(financeOperations.findById(op).orElseThrow().getState()).isEqualTo(FinancialOperation.State.BLOCKED);
   assertThat(send(r.fixture().expert(),UserTypeEnum.EXPERT,HttpMethod.POST,"/expert/me/settlement-accounts",
-    Map.of("bank","KOOKMIN","number","000000123456","holder","Synthetic Person","contactName","Synthetic Person","contactEmail","synthetic@example.test","contactPhone","01000000000"),null).status()).isEqualTo(409);
+    Map.of("bank","KB","number","000000123457","holder","Synthetic Person","contactName","Synthetic Person","contactEmail","synthetic@example.test","contactPhone","01000000000"),null).status()).isEqualTo(409);
   assertThat(send(r.admin(),UserTypeEnum.ADMIN,HttpMethod.POST,"/admin/payments/"+r.fixture().payment()+"/payout-approvals",
     Map.of("decision","APPROVED","expected_balance_version",balance(r).path("version").asLong(),"account_id",r.account(),"expected_account_revision",1,"amount",100,"reason_code","REVIEWED"),null).status()).isEqualTo(409);
   assertThat(balance(r).path("reserved").decimalValue()).isEqualByComparingTo("300");assertThat(finance.submits).hasValue(1);
@@ -1273,4 +1594,45 @@ class FinancialWorkflowMySqlIntegrationTest {
   }
   void reset(){chargeRequests.set(0);lookups.set(0);nextChargeOutcome=Outcome.SUCCEEDED;lookupOutcome=Outcome.SUCCEEDED;}
  }
+
+    @Test void wholeWonMigrationRepairsOnlyUntouchedFractionalBalancesAndBalancesLedger() throws Exception {
+        var eligible=simulationFixture(true,"14141414");
+        var reviewed=simulationFixture(true,"151515");
+        for(var f:List.of(eligible,reviewed)){
+            long payment=f.order().payment();
+            jdbc.update("UPDATE settlement_balances SET policy_version='BASE_ALLOCATION_10_90_V1',held=b'1' WHERE payment_id=?",payment);
+            BigDecimal gross=jdbc.queryForObject("SELECT gross FROM settlement_balances WHERE payment_id=?",BigDecimal.class,payment);
+            BigDecimal fractional=gross.multiply(new BigDecimal("0.1")).remainder(BigDecimal.ONE);
+            jdbc.update("UPDATE financial_ledger_entries SET signed_amount=signed_amount+? WHERE payment_id=? AND bucket='PLATFORM_FEE'",fractional,payment);
+            jdbc.update("UPDATE financial_ledger_entries SET signed_amount=signed_amount-? WHERE payment_id=? AND bucket='EXPERT_PAYABLE'",fractional,payment);
+        }
+        jdbc.update("UPDATE settlement_balances SET review_sequence=1 WHERE payment_id=?",reviewed.order().payment());
+        var script=new org.springframework.core.io.ClassPathResource("db/migration/V46__apply_whole_won_settlement_policy.sql");
+        try(var connection=jdbc.getDataSource().getConnection()){
+            org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(connection,script);
+            org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(connection,script);
+        }
+        long payment=eligible.order().payment();
+        var detail=send(eligible.admin(),UserTypeEnum.ADMIN,HttpMethod.GET,"/admin/settlement-queue/"+payment,null,null).data();
+        assertThat(detail.path("request").path("state").asText()).isEqualTo("PENDING");
+        assertThat(detail.path("request").path("platform_amount").decimalValue()).isEqualByComparingTo("1414141");
+        assertThat(detail.path("request").path("expert_amount").decimalValue()).isEqualByComparingTo("12727273");
+        assertThat(jdbc.queryForObject("SELECT held FROM settlement_balances WHERE payment_id=?",Boolean.class,reviewed.order().payment())).isTrue();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM financial_ledger_entries WHERE payment_id=? AND movement_key=?",Integer.class,payment,"whole-won-v2:"+payment)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT SUM(signed_amount) FROM financial_ledger_entries WHERE payment_id=? AND bucket='PLATFORM_FEE'",BigDecimal.class,payment)).isEqualByComparingTo("1414141");
+        assertThat(jdbc.queryForObject("SELECT SUM(signed_amount) FROM financial_ledger_entries WHERE payment_id=? AND bucket='EXPERT_PAYABLE'",BigDecimal.class,payment)).isEqualByComparingTo("12727273");
+        assertThat(jdbc.queryForObject("SELECT SUM(signed_amount) FROM financial_ledger_entries WHERE payment_id=?",BigDecimal.class,payment)).isEqualByComparingTo("0");
+    }
+
+    @Test void wholeWonPartialRefundKeepsLedgerEqualToRoundedBalance() throws Exception {
+        var f=simulationFixture(true,"1001");
+        var ready=new Ready(f.order(),f.admin(),0,f.account());
+        long op=refund(ready,2,"whole-won-boundary-refund");
+        assertThat(execute(f.admin(),op).data().path("state").asText()).isEqualTo("SUCCEEDED");
+        assertThat(balance(ready).path("platform").decimalValue()).isEqualByComparingTo("99");
+        assertThat(balance(ready).path("expert").decimalValue()).isEqualByComparingTo("900");
+        assertThat(jdbc.queryForObject("SELECT SUM(signed_amount) FROM financial_ledger_entries WHERE payment_id=? AND bucket='PLATFORM_FEE'",BigDecimal.class,f.order().payment())).isEqualByComparingTo("99");
+        assertThat(jdbc.queryForObject("SELECT SUM(signed_amount) FROM financial_ledger_entries WHERE payment_id=? AND bucket='EXPERT_PAYABLE'",BigDecimal.class,f.order().payment())).isEqualByComparingTo("900");
+        assertThat(jdbc.queryForObject("SELECT held FROM settlement_balances WHERE payment_id=?",Boolean.class,f.order().payment())).isTrue();
+    }
 }

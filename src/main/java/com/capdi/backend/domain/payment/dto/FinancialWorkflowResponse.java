@@ -9,6 +9,7 @@ import java.time.*;
 @Getter @Builder(toBuilder=true)
 public class FinancialWorkflowResponse {
  private Long id;
+ private Boolean simulated;
  private String type;
  @JsonProperty("provider_environment") private String providerEnvironment;
  private String state;
@@ -43,7 +44,7 @@ public class FinancialWorkflowResponse {
  @JsonProperty("original_invoice_id") private Long originalInvoiceId;
  @JsonProperty("created_at") private LocalDateTime createdAt;
  public static FinancialWorkflowResponse operation(FinancialOperation o) {
-  return builder().id(o.getId()).type(o.getKind().name()).state(o.getState().name()).version(o.getVersion())
+  return builder().id(o.getId()).type(o.isSimulatedPayout()?"SIMULATED_PAYOUT":o.getKind().name()).simulated(o.isSimulatedPayout()).state(o.getState().name()).version(o.getVersion())
    .paymentId(o.getPaymentId()).submitClaimed(o.isSubmitClaimed()).providerEnvironment(o.getProviderEnvironment()).providerId(o.getExternalId()).failureCode(o.getFailureCode()).lookupCount(o.getLookupCount())
    .nextLookupAt(o.getNextLookupAt()).ntsState(o.getNtsState()).createdAt(o.getCreatedAt()).build();
  }

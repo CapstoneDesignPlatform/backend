@@ -34,6 +34,7 @@ public class JwtUtil {
     private final SecretKey signupKey;
     // 휴대폰 인증 토큰 전용 키
     private final SecretKey phoneKey;
+    private final SecretKey guestPaymentKey;
     private final long expirationMs;
 
     public JwtUtil(
@@ -43,6 +44,7 @@ public class JwtUtil {
         this.secretKey = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.signupKey = deriveSignupKey(secret);
         this.phoneKey = deriveKey(secret, ":phone");
+        this.guestPaymentKey = deriveKey(secret, ":guest-payment-capability");
         this.expirationMs = expirationMs;
     }
 
@@ -72,6 +74,32 @@ public class JwtUtil {
     public long phoneTokenExpiresInSeconds() {
         return PHONE_TOKEN_TTL_MS / 1000;
     }
+
+    public String generateGuestPaymentCapability(String announcementCode, String scope) {
+        if (announcementCode == null || announcementCode.isBlank()
+                || !java.util.Set.of("PAYMENT_STATUS_READ", "PAYMENT_ORDER_CREATE", "PAYMENT_ATTEMPT_EXECUTE").contains(scope))
+            throw new IllegalArgumentException("valid guest payment capability required");
+        return Jwts.builder().subject(announcementCode).claim(TYPE_CLAIM, "GUEST_PAYMENT")
+                .claim("scope", scope).issuedAt(new Date())
+                .expiration(new Date(System.currentTimeMillis() + 900_000)).signWith(guestPaymentKey).compact();
+    }
+
+    public String getGuestPaymentAnnouncementCode(String token, String requiredScope) {
+        try {
+            Claims claims = Jwts.parser().verifyWith(guestPaymentKey)
+                    .require(TYPE_CLAIM, "GUEST_PAYMENT").require("scope", requiredScope)
+                    .build().parseSignedClaims(token).getPayload();
+            String code = claims.getSubject();
+            if (code == null || code.isBlank()) throw new CustomException(ErrorCode.INVALID_TOKEN);
+            return code;
+        } catch (ExpiredJwtException e) {
+            throw new CustomException(ErrorCode.EXPIRED_TOKEN);
+        } catch (JwtException | IllegalArgumentException e) {
+            throw new CustomException(ErrorCode.INVALID_TOKEN);
+        }
+    }
+
+    public long guestPaymentCapabilityExpiresInSeconds() { return 900; }
 
     static SecretKey deriveSignupKey(String secret) {
         return deriveKey(secret, ":kakao-signup");

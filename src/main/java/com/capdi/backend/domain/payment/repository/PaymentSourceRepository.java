@@ -19,10 +19,10 @@ public class PaymentSourceRepository {
     }
 
     public Optional<AnnouncementSnapshot> lockAnnouncement(String code) {
-        return jdbc.query("SELECT id, user_id, status, progress_step, selection_round FROM announcement " +
+        return jdbc.query("SELECT id, user_id, client_info_id, status, progress_step, selection_round FROM announcement " +
                         "WHERE announcement_code = ? FOR UPDATE",
                 (rs, row) -> new AnnouncementSnapshot(rs.getLong("id"), rs.getObject("user_id", Long.class),
-                        rs.getString("status"), rs.getString("progress_step"), rs.getLong("selection_round")), code).stream().findFirst();
+                        rs.getString("status"), rs.getString("progress_step"), rs.getLong("selection_round"),rs.getLong("client_info_id")), code).stream().findFirst();
     }
 
     public Optional<BidSnapshot> lockBid(Long id, String code) {
@@ -49,6 +49,13 @@ public class PaymentSourceRepository {
                         "AND progress_step = 'STEP_3_EXPERT_SELECTION'", announcementId);
     }
 
-    public record AnnouncementSnapshot(Long id, Long ownerId, String status, String progressStep, long selectionRound) { }
+    public Optional<GuestClientSnapshot> guestClient(Long id,boolean lock){
+        return jdbc.query("SELECT id,user_id,contact FROM client_info WHERE id=?"+(lock?" FOR UPDATE":""),
+            (rs,n)->new GuestClientSnapshot(rs.getLong("id"),rs.getObject("user_id",Long.class),rs.getString("contact")),id).stream().findFirst();
+    }
+    public record GuestClientSnapshot(Long id,Long userId,String phone){}
+    public record AnnouncementSnapshot(Long id, Long ownerId, String status, String progressStep, long selectionRound,Long clientInfoId) {
+        public AnnouncementSnapshot(Long id,Long ownerId,String status,String step,long round){this(id,ownerId,status,step,round,null);}
+    }
     public record BidSnapshot(Long id, Long expertUserId, String status, BigDecimal finalAmount) { }
 }

@@ -63,7 +63,7 @@ class PaymentOrderServiceTest {
         assertThat(p.getCurrency()).isEqualTo("KRW");assertThat(p.getExpertProfileId()).isEqualTo(4L);
         assertThat(p.getClientUserId()).isEqualTo(1L);assertThat(p.getAnnouncementId()).isEqualTo(2L);
         assertThat(p.getOrderId()).startsWith("pay_").hasSize(40);
-        assertThat(p.getFeePolicyVersion()).isEqualTo("BASE_ALLOCATION_10_90_V1");
+        assertThat(p.getFeePolicyVersion()).isEqualTo("BASE_ALLOCATION_10_90_WHOLE_WON_V2");
         assertThat(p.getPlatformFeeRate()).isEqualByComparingTo("0.1");
         assertThat(p.getExpertShareRate()).isEqualByComparingTo("0.9");assertThat(p.getVersion()).isZero();
         var k=ArgumentCaptor.forClass(PaymentIdempotencyKey.class);verify(keys).saveAndFlush(k.capture());
