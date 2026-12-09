@@ -6,7 +6,7 @@ import com.capdi.backend.domain.expert.dto.ExpertFileOcrResponse;
 
 import com.capdi.backend.domain.expert.entity.OcrStatusEnum;
 
-import com.capdi.backend.domain.expert.client.GoogleVisionOcrClient;
+import com.capdi.backend.domain.expert.client.OcrProvider;
 import com.capdi.backend.domain.expert.dto.ExpertFileDownloadUrlResponse;
 import com.capdi.backend.domain.expert.dto.ExpertFileUploadResponse;
 import com.capdi.backend.domain.expert.entity.ExpertFile;
@@ -53,7 +53,7 @@ public class ExpertFileService {
     private final ExpertProfileRepository expertProfileRepository;
     private final ExpertCertificateRepository expertCertificateRepository;
     private final BusinessRegistrationInfoRepository businessRegistrationInfoRepository;
-    private final GoogleVisionOcrClient googleVisionOcrClient;
+    private final OcrProvider ocrProvider;
     private final FileVerificationUtil fileVerificationUtil;
     private final PdfSecurityValidator pdfSecurityValidator;
     private final ExpertFileStorage expertFileStorage;
@@ -144,7 +144,7 @@ public class ExpertFileService {
         var attempt = ocrPersistence.start(loginUserId, fileId);
         String text;
         try {
-            text = googleVisionOcrClient.requestOcr(attempt.path(), attempt.mimeType());
+            text = ocrProvider.requestOcr(attempt.path(), attempt.mimeType());
         } catch (Exception failure) {
             ErrorCode code = failure instanceof CustomException custom
                     && custom.getErrorCode() == ErrorCode.OCR_TIMEOUT ? ErrorCode.OCR_TIMEOUT : ErrorCode.OCR_FAILED;

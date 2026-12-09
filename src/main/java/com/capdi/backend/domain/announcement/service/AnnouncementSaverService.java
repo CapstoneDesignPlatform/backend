@@ -9,6 +9,7 @@ import com.capdi.backend.domain.announcement.repository.AnnouncementRepository;
 import com.capdi.backend.domain.client.entity.ClientInfo;
 import com.capdi.backend.domain.client.dto.ClientInfoRequest;
 import com.capdi.backend.domain.client.repository.ClientRepository;
+import com.capdi.backend.domain.client.service.ClientAnnouncementFileService;
 import com.capdi.backend.domain.user.entity.User;
 import com.capdi.backend.domain.notification.event.AnnouncementCreatedEvent;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +25,7 @@ public class AnnouncementSaverService {
     private final AnnouncementRepository announcementRepository;
     private final ClientRepository clientRepository;
     private final ApplicationEventPublisher events;
+    private final ClientAnnouncementFileService clientAnnouncementFileService;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public AnnouncementCreateResponse save(
@@ -34,6 +36,10 @@ public class AnnouncementSaverService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public AnnouncementCreateResponse saveGuest(
             AnnouncementCreateRequest request, ClientInfoRequest clientRequest, String code, String verifiedPhone) {
+        if (request.getAttachmentFileIds() != null && !request.getAttachmentFileIds().isEmpty()) {
+            throw new com.capdi.backend.global.exception.CustomException(
+                    com.capdi.backend.global.exception.ErrorCode.INVALID_INPUT);
+        }
         ClientInfo clientInfo = clientRepository.save(ClientInfo.builder()
                 .user(null)
                 .representativeName(clientRequest.getRepresentativeName())
@@ -75,6 +81,10 @@ public class AnnouncementSaverService {
         }
 
         announcementRepository.saveAndFlush(announcement);
+        if (user != null) {
+            clientAnnouncementFileService.attachToAnnouncement(user.getId(), announcement,
+                    request.getAttachmentFileIds());
+        }
         events.publishEvent(new AnnouncementCreatedEvent(code));
         return AnnouncementCreateResponse.of(code);
     }
