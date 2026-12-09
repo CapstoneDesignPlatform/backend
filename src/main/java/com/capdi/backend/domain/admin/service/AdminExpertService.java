@@ -10,13 +10,18 @@ import com.capdi.backend.domain.admin.entity.AdminLog;
 import com.capdi.backend.domain.admin.entity.AdminTargetTypeEnum;
 import com.capdi.backend.domain.admin.repository.AdminLogRepository;
 import com.capdi.backend.domain.expert.entity.BusinessRegistrationInfo;
+import com.capdi.backend.domain.expert.entity.BusinessVerification;
+import com.capdi.backend.domain.expert.entity.FileTypeEnum;
+import com.capdi.backend.domain.expert.entity.ExpertFile;
 import com.capdi.backend.domain.expert.entity.ExpertCertificate;
 import com.capdi.backend.domain.expert.entity.ExpertProfile;
 import com.capdi.backend.domain.expert.entity.VerificationStatusEnum;
 import com.capdi.backend.domain.expert.repository.BusinessRegistrationInfoRepository;
+import com.capdi.backend.domain.expert.repository.BusinessVerificationRepository;
 import com.capdi.backend.domain.expert.repository.ExpertCertificateRepository;
 import com.capdi.backend.domain.expert.repository.ExpertProfileRepository;
 import com.capdi.backend.domain.expert.service.ExpertFileService;
+import com.capdi.backend.domain.expert.service.VerificationFileHasher;
 import com.capdi.backend.global.exception.CustomException;
 import com.capdi.backend.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -46,9 +51,11 @@ public class AdminExpertService {
     private final ExpertProfileRepository expertProfileRepository;
     private final ExpertCertificateRepository expertCertificateRepository;
     private final BusinessRegistrationInfoRepository businessRegistrationInfoRepository;
+    private final BusinessVerificationRepository businessVerificationRepository;
     private final AdminLogRepository adminLogRepository;
     private final ExpertFileService expertFileService;
     private final AdminDocumentVerificationService documentVerificationService;
+    private final VerificationFileHasher verificationFileHasher;
 
     /** Counts every expert profile in one grouped repository query, independent of the list page. */
     public AdminExpertStatisticsResponse getStatistics() {
@@ -127,7 +134,25 @@ public class AdminExpertService {
         List<AdminExpertCertificateResponse> certificates = expertCertificateRepository
                 .findByExpertProfileIdOrderByCreatedAtDescIdDesc(expertProfile.getId())
                 .stream().map(AdminExpertCertificateResponse::from).toList();
-        return AdminExpertBusinessInfoResponse.from(expertProfile, businessInfo, certificates);
+        ExpertFile file = businessInfo.getFile();
+        if (!businessInfo.getExpertProfile().getId().equals(expertProfile.getId())
+                || !file.getExpertProfile().getId().equals(expertProfile.getId())
+                || file.getFileType() != FileTypeEnum.BUSINESS_REGISTRATION) {
+            throw new CustomException(ErrorCode.NOT_FOUND);
+        }
+        BusinessVerification latest = businessVerificationRepository
+                .findFirstByBusinessRegistrationInfoIdOrderByIdDesc(businessInfo.getId()).orElse(null);
+        boolean currentApplication = expertProfile.isReviewDocumentsCurrent()
+                && expertProfile.getAppliedAt() != null
+                && expertProfile.getVerificationStatus() != VerificationStatusEnum.NOT_SUBMITTED;
+        boolean currentVerification = latest != null && currentApplication
+                && latest.getFileId().equals(file.getId())
+                && latest.getOcrRevision() == file.getOcrRevision()
+                && latest.getInputRevision() == businessInfo.getInputRevision()
+                && latest.getValidity() == BusinessVerification.Validity.CURRENT
+                && java.util.Objects.equals(latest.getFileSha256(), verificationFileHasher.hash(file.getFilePath()));
+        return AdminExpertBusinessInfoResponse.from(expertProfile, businessInfo, certificates, latest,
+                currentVerification);
     }
 
     /**

@@ -5,6 +5,7 @@ import com.capdi.backend.domain.expert.controller.ExpertFileController;
 import com.capdi.backend.domain.expert.entity.ExpertFile;
 import com.capdi.backend.domain.expert.entity.ExpertProfile;
 import com.capdi.backend.domain.expert.repository.BusinessRegistrationInfoRepository;
+import com.capdi.backend.domain.expert.repository.BusinessVerificationRepository;
 import com.capdi.backend.domain.expert.repository.ExpertCertificateRepository;
 import com.capdi.backend.domain.expert.repository.ExpertFileRepository;
 import com.capdi.backend.domain.expert.repository.ExpertProfileRepository;
@@ -50,6 +51,7 @@ class ExpertFileRollbackTest {
     ExpertProfileRepository profiles;
     ExpertCertificateRepository certificates;
     BusinessRegistrationInfoRepository businesses;
+    BusinessVerificationRepository verifications;
     ExpertFileStorage storage;
     PdfSecurityValidator pdfValidator;
     ExpertFileService service;
@@ -63,9 +65,10 @@ class ExpertFileRollbackTest {
         profiles = mock(ExpertProfileRepository.class);
         certificates = mock(ExpertCertificateRepository.class);
         businesses = mock(BusinessRegistrationInfoRepository.class);
+        verifications = mock(BusinessVerificationRepository.class);
         storage = spy(new ExpertFileStorage(root.toString()));
         pdfValidator = mock(PdfSecurityValidator.class);
-        service = new ExpertFileService(files, profiles, certificates, businesses,
+        service = new ExpertFileService(files, profiles, certificates, businesses, verifications,
                 mock(GoogleVisionOcrClient.class), new FileVerificationUtil(), pdfValidator, storage, mock(ExpertOcrPersistenceService.class));
         when(profiles.findByUserId(10L)).thenReturn(Optional.of(ExpertProfile.builder().id(1L).build()));
         var dataSource = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID(), "sa", "");
@@ -217,6 +220,16 @@ class ExpertFileRollbackTest {
         });
         assertThat(oldPath).exists();
         assertThat(fileCount()).isEqualTo(1);
+    }
+
+    @Test
+    void replacementDoesNotDeleteFileWithAnOcrRevision() throws IOException {
+        Path oldPath = Files.write(root.resolve("ocr-old.png"), png);
+        ExpertFile old = ExpertFile.builder().id(51L).expertProfile(ExpertProfile.builder().id(1L).build())
+                .filePath(oldPath.toString()).ocrRevision(1L).build();
+        service.deleteReplacedFileIfUnused(old);
+        assertThat(oldPath).exists();
+        verify(files, never()).delete(old);
     }
 
     @Test
