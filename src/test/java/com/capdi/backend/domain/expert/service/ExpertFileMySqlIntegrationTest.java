@@ -1057,7 +1057,7 @@ class ExpertFileMySqlIntegrationTest {
     }
 
     @Test
-    void historyDoesNotPreventOldFileDeletionButPreventsInformationDeletion() throws Exception {
+    void ntsHistoryPreventsOldFileDeletionAndBecomesStaleAfterReplacement() throws Exception {
         var f = confirmedFixture(); mockMatch();
         verificationService.execute(userId,f.infoId(),verificationRequest(f,"VALIDATE"));
         Long next = service.uploadFile(userId,new MockMultipartFile("file","next.png","image/png",png),"BUSINESS_REGISTRATION").getFile().getId();
@@ -1066,7 +1066,7 @@ class ExpertFileMySqlIntegrationTest {
             info.update(files.findById(next).orElseThrow(),info.getBusinessNumber(),info.getRepresentativeName(),info.getCompanyName());
             businessInfos.flush(); service.deleteReplacedFileIfUnused(files.findById(f.fileId()).orElseThrow());
         });
-        assertThat(files.existsById(f.fileId())).isFalse();
+        assertThat(files.existsById(f.fileId())).isTrue();
         assertThat(verificationService.latest(userId,f.infoId()).getFileId()).isEqualTo(f.fileId());
         assertThat(verificationService.latest(userId,f.infoId()).getValidity().name()).isEqualTo("STALE");
         assertThatThrownBy(() -> transaction.executeWithoutResult(tx -> { businessInfos.deleteById(f.infoId()); businessInfos.flush(); }))

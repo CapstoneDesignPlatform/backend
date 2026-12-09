@@ -3,6 +3,7 @@ package com.capdi.backend.domain.admin.dto;
 import com.capdi.backend.domain.expert.entity.BusinessRegistrationInfo;
 import com.capdi.backend.domain.expert.entity.ExpertFile;
 import com.capdi.backend.domain.expert.entity.ExpertProfile;
+import com.capdi.backend.domain.expert.entity.BusinessVerification;
 import lombok.Builder;
 import lombok.Getter;
 
@@ -59,9 +60,12 @@ public class AdminExpertBusinessInfoResponse {
     private Boolean confirmationCurrent;
     private String createdAt;
     private String updatedAt;
+    private AdminExpertNtsVerificationResponse latestNtsVerification;
 
     public static AdminExpertBusinessInfoResponse from(ExpertProfile profile, BusinessRegistrationInfo businessInfo,
-                                                       List<AdminExpertCertificateResponse> certificates) {
+                                                       List<AdminExpertCertificateResponse> certificates,
+                                                       BusinessVerification latestVerification,
+                                                       boolean ntsVerificationCurrent) {
         ExpertFile file = businessInfo.getFile();
         return AdminExpertBusinessInfoResponse.builder()
                 .userId(profile.getUser().getId())
@@ -107,6 +111,8 @@ public class AdminExpertBusinessInfoResponse {
                 .confirmationCurrent(businessInfo.isConfirmedFor(file.getId(), file.getOcrRevision()))
                 .createdAt(businessInfo.getCreatedAt() != null ? businessInfo.getCreatedAt().toString() : null)
                 .updatedAt(businessInfo.getUpdatedAt() != null ? businessInfo.getUpdatedAt().toString() : null)
+                .latestNtsVerification(latestVerification == null ? null
+                        : AdminExpertNtsVerificationResponse.from(latestVerification, ntsVerificationCurrent))
                 .build();
     }
 }

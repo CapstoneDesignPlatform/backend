@@ -14,6 +14,7 @@ import com.capdi.backend.domain.expert.entity.ExpertProfile;
 import com.capdi.backend.domain.expert.entity.FileTypeEnum;
 import com.capdi.backend.domain.expert.entity.MimeTypeEnum;
 import com.capdi.backend.domain.expert.repository.BusinessRegistrationInfoRepository;
+import com.capdi.backend.domain.expert.repository.BusinessVerificationRepository;
 import com.capdi.backend.domain.expert.repository.ExpertCertificateRepository;
 import com.capdi.backend.domain.expert.repository.ExpertFileRepository;
 import com.capdi.backend.domain.expert.repository.ExpertProfileRepository;
@@ -53,6 +54,7 @@ public class ExpertFileService {
     private final ExpertProfileRepository expertProfileRepository;
     private final ExpertCertificateRepository expertCertificateRepository;
     private final BusinessRegistrationInfoRepository businessRegistrationInfoRepository;
+    private final BusinessVerificationRepository businessVerificationRepository;
     private final OcrProvider ocrProvider;
     private final FileVerificationUtil fileVerificationUtil;
     private final PdfSecurityValidator pdfSecurityValidator;
@@ -229,7 +231,11 @@ public class ExpertFileService {
 
     @Transactional
     public void deleteReplacedFileIfUnused(ExpertFile replacedFile) {
-        if (isReferenced(replacedFile.getId())) {
+        // Replaced uploads are best-effort cleanup only while they are untouched drafts.
+        // Preserve OCR/NTS evidence and all files that may belong to a submitted review version.
+        ExpertProfile owner = replacedFile.getExpertProfile();
+        if (isReferenced(replacedFile.getId()) || replacedFile.getOcrRevision() > 0
+                || (owner != null && (owner.getReviewVersion() > 0 || owner.getAppliedAt() != null))) {
             return;
         }
 
@@ -333,7 +339,8 @@ public class ExpertFileService {
 
     private boolean isReferenced(Long fileId) {
         return expertCertificateRepository.existsByFile_Id(fileId)
-                || businessRegistrationInfoRepository.existsByFile_Id(fileId);
+                || businessRegistrationInfoRepository.existsByFile_Id(fileId)
+                || businessVerificationRepository.existsByFileId(fileId);
     }
 
     private void deletePhysicalFileAfterCommit(ExpertFile expertFile) {
