@@ -48,7 +48,7 @@ dependencies {
 }
 
 tasks.named('test') {
-	useJUnitPlatform { excludeTags 'mysql-integration' }
+	useJUnitPlatform { excludeTags 'mysql-integration', 'gemini-live' }
 }
 
 tasks.register('mysqlIntegrationTest', Test) {

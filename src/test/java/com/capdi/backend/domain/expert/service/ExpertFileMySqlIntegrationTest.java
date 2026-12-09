@@ -15,6 +15,7 @@ import com.capdi.backend.global.jwt.JwtUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.interactive.action.PDActionJavaScript;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +30,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -42,6 +44,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.Map;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -59,7 +62,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
         "spring.flyway.enabled=true",
         "spring.flyway.baseline-on-migrate=false",
-        "spring.jpa.hibernate.ddl-auto=none"
+        "spring.jpa.hibernate.ddl-auto=none",
+        "OCR_PROVIDER=VISION", "CAPDI_VISION_OCR_ENABLED=true"
 })
 class ExpertFileMySqlIntegrationTest {
     @Container
@@ -222,10 +226,10 @@ class ExpertFileMySqlIntegrationTest {
         assertThat(MYSQL.getContainerInfo().getHostConfig().getTmpFs()).containsKey("/var/lib/mysql");
         assertThat(MYSQL.getContainerInfo().getConfig().getLabels()).doesNotContainKey("com.docker.compose.project");
         assertThat(flyway.info().pending()).isEmpty();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("42");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("47");
         flyway.validate();
         System.out.println("ISOLATED_MYSQL container=" + MYSQL.getContainerId() + " url=" + MYSQL.getJdbcUrl()
-                + " transactionManager=" + manager.getClass().getSimpleName() + " migrations=40");
+                + " transactionManager=" + manager.getClass().getSimpleName() + " migrations=47");
     }
 
     @Test
@@ -358,6 +362,62 @@ class ExpertFileMySqlIntegrationTest {
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     com.capdi.backend.domain.expert.client.GoogleVisionOcrClient vision;
     @Autowired ExpertOcrPersistenceService ocrPersistence;
+
+    @Test
+    void localTesseractFlowsThroughOcrPersistenceRevisionAndBusinessExtraction() throws Exception {
+        String executable = System.getenv("CAPDI_TESSERACT_EXECUTABLE");
+        String tessdata = System.getenv("TESSDATA_PREFIX");
+        org.junit.jupiter.api.Assumptions.assumeTrue(executable != null && !executable.isBlank());
+        org.junit.jupiter.api.Assumptions.assumeTrue(tessdata != null && Files.isDirectory(Path.of(tessdata)));
+
+        var local = new com.capdi.backend.domain.expert.client.LocalOcrProvider(executable, tessdata);
+        Object previous = ReflectionTestUtils.getField(service, "ocrProvider");
+        ReflectionTestUtils.setField(service, "ocrProvider", local);
+        Path pdf = null;
+        try {
+            pdf = Files.createTempFile("capdi-synthetic-business-", ".pdf");
+            try (PDDocument document = new PDDocument()) {
+                document.addPage(new PDPage(PDRectangle.A4));
+                var font = org.apache.pdfbox.pdmodel.font.PDType0Font.load(document,
+                        Path.of("C:/Windows/Fonts/malgun.ttf").toFile());
+                try (var content = new org.apache.pdfbox.pdmodel.PDPageContentStream(document, document.getPage(0))) {
+                    content.beginText(); content.setFont(font, 17); content.newLineAtOffset(48, 780);
+                    int lineIndex = 0;
+                    for (String line : List.of("\uC0AC\uC5C5\uC790\uB4F1\uB85D\uC99D",
+                            "\uC0AC\uC5C5\uC790\uB4F1\uB85D\uBC88\uD638: 123-45-67891",
+                            "\uB300\uD45C\uC790: OcrOwner", "\uC0C1\uD638: CAPDI \uD569\uC131\uD14C\uC2A4\uD2B8\uC0C1\uC0AC",
+                            "\uAC1C\uC5C5\uC5F0\uC6D4\uC77C: 2024-02-29")) {
+                        if (lineIndex++ > 0) content.newLineAtOffset(0, -32);
+                        content.showText(line);
+                    }
+                    content.endText();
+                }
+                document.save(pdf.toFile());
+            }
+            Long fileId = service.uploadFile(userId, new MockMultipartFile("file", "synthetic.pdf", "application/pdf",
+                    Files.readAllBytes(pdf)), "BUSINESS_REGISTRATION").getFile().getId();
+            Long infoId = transaction.execute(tx -> businessInfos.saveAndFlush(
+                    com.capdi.backend.domain.expert.entity.BusinessRegistrationInfo.create(
+                            profiles.findByUserId(userId).orElseThrow(), files.findById(fileId).orElseThrow(),
+                            "1234567891", "OcrOwner", "\uD569\uC131\uD14C\uC2A4\uD2B8\uC0C1\uC0AC")).getId());
+
+            service.runOcr(userId, fileId);
+
+            var persistedFile = files.findById(fileId).orElseThrow();
+            assertThat(persistedFile.getOcrStatus()).isEqualTo(com.capdi.backend.domain.expert.entity.OcrStatusEnum.SUCCEEDED);
+            assertThat(persistedFile.getOcrRevision()).isEqualTo(1);
+            var extraction = businessService.getOcrExtraction(userId, infoId);
+            assertThat(extraction.getOcrRevision()).isEqualTo(1);
+            assertThat(extraction.getExtracted().getBusinessNumber().getValue()).isEqualTo("1234567891");
+            assertThat(extraction.getExtracted().getRepresentativeName().getValue()).isEqualTo("OcrOwner");
+            assertThat(extraction.getExtracted().getCompanyName().getValue()).contains("\uD569\uC131\uD14C\uC2A4\uD2B8\uC0C1\uC0AC");
+            assertThat(extraction.getExtracted().getOpeningDate().getValue()).isEqualTo(LocalDate.of(2024, 2, 29));
+        } finally {
+            ReflectionTestUtils.setField(service, "ocrProvider", previous);
+            ReflectionTestUtils.invokeMethod(local, "stopWorker");
+            if (pdf != null) Files.deleteIfExists(pdf);
+        }
+    }
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"APPROVED", "REJECTED"})
@@ -1206,7 +1266,7 @@ class ExpertFileMySqlIntegrationTest {
             jdbc.update("INSERT INTO expert_business_registration_infos(id,expert_profile_id,file_id,business_number,representative_name,company_name,created_at,updated_at) VALUES(1,1,1,'1234567891','LegacyOwner','LegacyCompany',NOW(),NOW())");
             var latest = Flyway.configure().dataSource(legacy.getJdbcUrl(),legacy.getUsername(),legacy.getPassword()).load();
             latest.migrate(); latest.validate();
-            assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("42");
+            assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("47");
             var row = jdbc.queryForMap("SELECT business_number,opening_date FROM expert_business_registration_infos WHERE id=1");
             assertThat(row.get("business_number")).isEqualTo("1234567891");
             assertThat(row.get("opening_date")).isNull();

@@ -29,6 +29,9 @@ public enum ErrorCode {
     OCR_FAILED(HttpStatus.BAD_GATEWAY, "OCR 처리에 실패했습니다."),
     OCR_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "OCR 처리 시간이 초과되었습니다."),
     FILE_STORAGE_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "파일 저장에 실패했습니다."),
+    CLIENT_FILE_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE, "Uploaded file exceeds the 10 MB limit."),
+    CLIENT_FILE_ALREADY_ATTACHED(HttpStatus.CONFLICT, "File is already attached to an announcement."),
+    CLIENT_FILE_LIMIT_REACHED(HttpStatus.CONFLICT, "The maximum number of pending or attached files has been reached."),
 
     // 공통
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "입력값이 올바르지 않습니다."),

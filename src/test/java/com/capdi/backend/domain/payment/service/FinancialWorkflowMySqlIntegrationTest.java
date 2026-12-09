@@ -273,6 +273,12 @@ class FinancialWorkflowMySqlIntegrationTest {
         var r=http.exchange("http://127.0.0.1:"+port+"/api"+route,method,new HttpEntity<>(body,headers),String.class);
         return new Reply(r.getStatusCode().value(),mapper.readTree(r.getBody()).path("data"),r.getBody());
     }
+    Reply guestCapabilityRequest(String token,HttpMethod method,String route,Object body,String key)throws Exception{
+        var headers=new HttpHeaders();headers.setContentType(MediaType.APPLICATION_JSON);
+        if(token!=null)headers.set("X-Guest-Payment-Token",token);if(key!=null)headers.set("Idempotency-Key",key);
+        var r=http.exchange("http://127.0.0.1:"+port+"/api"+route,method,new HttpEntity<>(body,headers),String.class);
+        return new Reply(r.getStatusCode().value(),mapper.readTree(r.getBody()).path("data"),r.getBody());
+    }
     Map<String,Object> guestPaymentBody(GuestOrder g){return Map.of("bid_id",g.bid(),"method","CARD");}
     long createGuestPayment(GuestOrder g)throws Exception{
         var r=guestPaymentRequest(jwt.generatePhoneToken(g.phone()),HttpMethod.POST,"/guest/announcements/"+g.code()+"/payments",guestPaymentBody(g),"guest-order");
@@ -300,6 +306,30 @@ class FinancialWorkflowMySqlIntegrationTest {
         assertThat(guestPaymentRequest(renewed,HttpMethod.GET,"/guest/announcements/"+g.code()+"/payment-context",null,null).data().path("payment").path("status").asText()).isEqualTo("PAID");
         assertThat(send(g.expert(),UserTypeEnum.EXPERT,HttpMethod.GET,"/announcements/"+g.code()+"/payment-context",null,null).status()).isEqualTo(200);
         assertThat(users.count()).isEqualTo(userCount);
+    }
+    @Test void scopedGuestCapabilitiesSeparateReadOrderAndAttemptAndBindAnnouncement()throws Exception{
+        var g=guestPaymentFixture("01090000121");String phone=jwt.generatePhoneToken(g.phone());
+        String root="/announcements/guest/"+g.code()+"/payment";
+        var orderCapability=guestPaymentRequest(phone,HttpMethod.POST,root+"/order-capability",null,null);
+        var readCapability=guestPaymentRequest(phone,HttpMethod.POST,root+"/read-capability",null,null);
+        var attemptCapability=guestPaymentRequest(phone,HttpMethod.POST,root+"/attempt-capability",null,null);
+        assertThat(orderCapability.status()).isEqualTo(200);assertThat(orderCapability.data().path("scope").asText()).isEqualTo("PAYMENT_ORDER_CREATE");
+        assertThat(readCapability.data().path("scope").asText()).isEqualTo("PAYMENT_STATUS_READ");
+        assertThat(attemptCapability.data().path("scope").asText()).isEqualTo("PAYMENT_ATTEMPT_EXECUTE");
+        String orderToken=orderCapability.data().path("accessToken").asText();
+        String readToken=readCapability.data().path("accessToken").asText();
+        String attemptToken=attemptCapability.data().path("accessToken").asText();
+        String orders=root+"/orders";
+        assertThat(guestCapabilityRequest(readToken,HttpMethod.POST,orders,guestPaymentBody(g),"scoped-order").status()).isEqualTo(401);
+        var created=guestCapabilityRequest(orderToken,HttpMethod.POST,orders,guestPaymentBody(g),"scoped-order");
+        assertThat(created.status()).as(created.body()).isEqualTo(201);long payment=created.data().path("payment_id").asLong();
+        assertThat(guestCapabilityRequest(attemptToken,HttpMethod.POST,orders,guestPaymentBody(g),"wrong-scope").status()).isEqualTo(401);
+        assertThat(guestCapabilityRequest(readToken,HttpMethod.GET,orders+"/"+payment,null,null).status()).isEqualTo(200);
+        assertThat(guestCapabilityRequest(readToken,HttpMethod.GET,"/announcements/guest/OTHER/payment/orders/"+payment,null,null).status()).isEqualTo(404);
+        var prepared=guestCapabilityRequest(attemptToken,HttpMethod.POST,orders+"/"+payment+"/attempts",Map.of("method","CARD"),"scoped-attempt");
+        assertThat(prepared.status()).as(prepared.body()).isEqualTo(200);long attempt=prepared.data().path("attempt_id").asLong();
+        assertThat(guestCapabilityRequest(readToken,HttpMethod.GET,orders+"/"+payment+"/attempts/"+attempt,null,null).status()).isEqualTo(401);
+        assertThat(guestCapabilityRequest(attemptToken,HttpMethod.GET,orders+"/"+payment+"/attempts/"+attempt,null,null).status()).isEqualTo(200);
     }
     @Test void guestPaymentRejectsWrongPhoneMemberTokenExpiredTokenAndOtherPaymentIds()throws Exception{
         var g=guestPaymentFixture("01090000002");long payment=createGuestPayment(g);String base="/guest/payments/"+payment;

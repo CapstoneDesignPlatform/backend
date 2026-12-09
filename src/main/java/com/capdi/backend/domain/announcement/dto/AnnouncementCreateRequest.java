@@ -11,6 +11,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 @Getter
 @NoArgsConstructor
@@ -50,4 +51,8 @@ public class AnnouncementCreateRequest {
     //기타 탭 전용 (purpose = ETC)
     private DiagnosisReasonEnum diagnosisReason;     // 진단 사유
     private String diagnosisReasonDetail;            // 진단 사유 기타 선택 시 상세 내용
+
+    /** IDs returned by POST /client/announcement-files; optional for backward compatibility. */
+    @Size(max = 5)
+    private List<Long> attachmentFileIds;
 }

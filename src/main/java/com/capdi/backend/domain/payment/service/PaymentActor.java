@@ -8,6 +8,8 @@ import java.util.Objects;
 public record PaymentActor(Long userId,Long guestClientInfoId,String verifiedPhone) {
  public static PaymentActor member(Long user){return new PaymentActor(user,null,null);}
  public static PaymentActor guest(Long client,String phone){if(phone==null)throw new CustomException(ErrorCode.UNAUTHORIZED);return new PaymentActor(null,client,phone);}
+ /** Scoped guest capability; caller must bind its signed announcement scope to a guest client row. */
+ public static PaymentActor guestCapability(Long client){if(client==null)throw new CustomException(ErrorCode.UNAUTHORIZED);return new PaymentActor(null,client,null);}
  static PaymentActor internal(Payment p){return p.getClientUserId()!=null?member(p.getClientUserId()):new PaymentActor(null,p.getGuestClientInfoId(),null);}
  public boolean isGuest(){return guestClientInfoId!=null;}
  public void require(PaymentSourceRepository sources,boolean lock){
