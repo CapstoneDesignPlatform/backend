@@ -16,6 +16,7 @@ public class SettlementBalance extends BaseTimeEntity {
     @Column(nullable=false,precision=15,scale=2) private BigDecimal paid;
     @Column(nullable=false,precision=15,scale=2) private BigDecimal recoverable;
     @Column(nullable=false) private boolean held;
+    @Column(name="simulation_rounding",nullable=false) private boolean simulationRounding;
     @Column(name="review_sequence",nullable=false) private long reviewSequence;
     @Version @Column(nullable=false) private long version;
     public static SettlementBalance from(Payment p) {
@@ -26,11 +27,11 @@ public class SettlementBalance extends BaseTimeEntity {
                 || p.getPlatformFeeRate().add(p.getExpertShareRate()).compareTo(BigDecimal.ONE)!=0)
             throw new IllegalArgumentException("Invalid allocation snapshot");
         var s=new SettlementBalance();s.paymentId=p.getId();s.gross=p.getAmount();s.platformRate=p.getPlatformFeeRate();
-        s.policyVersion=p.getFeePolicyVersion();s.refunded=BigDecimal.ZERO.setScale(2);s.reserved=s.refunded;s.paid=s.refunded;s.recoverable=s.refunded;
+        s.policyVersion=SettlementPolicyV1.VERSION;s.refunded=BigDecimal.ZERO.setScale(2);s.reserved=s.refunded;s.paid=s.refunded;s.recoverable=s.refunded;
         s.held=!s.integralAllocation();return s;
     }
     public BigDecimal net(){return gross.subtract(refunded);}
-    public BigDecimal platform(){return net().multiply(platformRate).setScale(2,RoundingMode.UNNECESSARY);}
+    public BigDecimal platform(){boolean wholeWon=simulationRounding || SettlementPolicyV1.VERSION.equals(policyVersion);return net().multiply(platformRate).setScale(wholeWon?0:2,wholeWon?RoundingMode.DOWN:RoundingMode.UNNECESSARY);}
     public BigDecimal expert(){return net().subtract(platform());}
     public boolean integralAllocation(){return platform().stripTrailingZeros().scale()<=0 && expert().stripTrailingZeros().scale()<=0;}
     public BigDecimal available(){return expert().subtract(reserved).subtract(paid).max(BigDecimal.ZERO);}
@@ -40,6 +41,12 @@ public class SettlementBalance extends BaseTimeEntity {
         // Partial-refund fee allocation is not yet an approved business policy.
         // Keep the balance blocked for payout until an explicit policy resolution exists.
         held=true;
+    }
+    /** Only the sandbox service may apply this policy after checking the successful payment environment. */
+    public void prepareSimulationRounding() {
+        if(refunded.signum()!=0 || paid.signum()!=0 || reserved.signum()!=0 || recoverable.signum()!=0 || held && integralAllocation())
+            throw new IllegalStateException("Simulation allocation unavailable");
+        simulationRounding=true;held=false;
     }
     public void reserve(BigDecimal amount) {
         positive(amount);if(held || !integralAllocation() || available().compareTo(amount)<0)throw new IllegalStateException("Payout unavailable");

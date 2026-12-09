@@ -406,6 +406,7 @@ public class FinancialWorkflowPersistenceService {
  public Run claimWorker(Long id){return claim(id,true,null);}
  private Run claim(Long id,boolean lookup,Long actor) {
   var o=lockOperation(id);
+  if(o.isSimulatedPayout())throw conflict();
   if(o.getKind()==FinancialGateway.Kind.TAX_INVOICE){var invoice=invoices.findById(o.getInvoiceId()).orElseThrow(this::missing);refresh(invoice);try{invoice.claimExecutionOwner("FINANCIAL_OPERATION");}catch(IllegalStateException ex){throw conflict();}}
   if(!gateway.isIdentityCompatible(o.identity())){
    if(o.getState()==FinancialOperation.State.READY)cancelReady(o,"PROVIDER_IDENTITY_CHANGED");
@@ -499,7 +500,7 @@ public class FinancialWorkflowPersistenceService {
  }
  public FinancialWorkflowResponse readClientRefund(Long user,Long payment,Long refund){
   role(user,"CLIENT",false);var p=payments.findById(payment).orElseThrow(this::missing);
-  if(!p.getClientUserId().equals(user))throw forbidden();
+  if(!java.util.Objects.equals(p.getClientUserId(),user))throw forbidden();
   var r=refunds.findById(refund).orElseThrow(this::missing);if(!r.getPaymentId().equals(payment))throw missing();
   var result=FinancialWorkflowResponse.builder().id(refund).type("REFUND_REQUEST").paymentId(payment).version(r.getVersion())
     .state(r.getState().name()).amount(r.getAmount()).createdAt(r.getCreatedAt());
@@ -567,9 +568,9 @@ public class FinancialWorkflowPersistenceService {
   for(var payout:operations.findByPaymentIdAndKindAndStateIn(p.getId(),FinancialGateway.Kind.PAYOUT,List.of(FinancialOperation.State.READY))){
    refresh(payout);if(payout.getState()==FinancialOperation.State.READY){cancelReady(payout,"REFUND_ADJUSTMENT");audit(payout,null,"REFUND_HOLD");}
   }
-  BigDecimal before=b.net(),oldRecovery=b.getRecoverable();b.refund(refund.getAmount());
+  BigDecimal before=b.net(),oldRecovery=b.getRecoverable(),oldPlatform=b.platform();b.refund(refund.getAmount());
   adjustments.save(SettlementAdjustment.record(p.getId(),o.getId(),refund.getAmount(),before,b.net()));
-  BigDecimal fee=refund.getAmount().multiply(b.getPlatformRate()).setScale(2,java.math.RoundingMode.UNNECESSARY);
+  BigDecimal fee=oldPlatform.subtract(b.platform());
   movement(p.getId(),o.getId(),"refund:"+o.getId(),Map.of(SETTLEMENT_CLEARING,refund.getAmount(),PLATFORM_FEE,fee.negate(),EXPERT_PAYABLE,refund.getAmount().subtract(fee).negate()));
   recoveryMovement(o,b,oldRecovery);
  }

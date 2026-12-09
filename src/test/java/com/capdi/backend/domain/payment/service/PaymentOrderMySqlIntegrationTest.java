@@ -153,7 +153,7 @@ class PaymentOrderMySqlIntegrationTest {
         assertThat(p.getAnnouncementId()).isEqualTo(f.announcement());assertThat(p.getVersion()).isZero();
         assertThat(p.getPlatformFeeRate()).isEqualByComparingTo("0.1000");
         assertThat(p.getExpertShareRate()).isEqualByComparingTo("0.9000");
-        assertThat(p.getFeePolicyVersion()).isEqualTo("BASE_ALLOCATION_10_90_V1");
+        assertThat(p.getFeePolicyVersion()).isEqualTo("BASE_ALLOCATION_10_90_WHOLE_WON_V2");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM payment_attempts WHERE payment_id=?",Integer.class,id)).isZero();
         assertThat(jdbc.queryForObject("SELECT LENGTH(key_hash) FROM payment_idempotency_keys WHERE payment_id=?",
                 Integer.class,id)).isEqualTo(64);
@@ -287,9 +287,9 @@ class PaymentOrderMySqlIntegrationTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
     @Test void fullFlywayAndHibernateSchemaValidate() {
-        assertThat(flyway.info().applied()).hasSize(37);
+        assertThat(flyway.info().applied()).hasSize(46);
         assertThat(Arrays.stream(flyway.info().applied()).map(i->i.getVersion().getVersion()).toList())
-                .containsExactlyElementsOf(IntStream.rangeClosed(1,36).mapToObj(String::valueOf).toList());
+                .containsExactlyElementsOf(IntStream.rangeClosed(1,46).mapToObj(String::valueOf).toList());
         flyway.validate();
         assertThat(entityManager.getEntityManagerFactory().getMetamodel().getEntities())
                 .extracting(t->t.getJavaType().getName()).contains(Payment.class.getName(),PaymentAttempt.class.getName(),PaymentIdempotencyKey.class.getName());

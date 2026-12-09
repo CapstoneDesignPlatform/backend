@@ -80,7 +80,7 @@ public class ClientService {
                 .findAllByClientInfoAndStatusWithLock(clientInfo, AnnouncementStatusEnum.ACTIVE);
 
         boolean complete = ClientInfo.hasRequiredCompanyInfo(
-                request.getCompanyName(), request.getBusinessNumber(), request.getAddress());
+                request.getCompanyName(), request.getBusinessNumber());
         if (!complete && bidRepository.countInProgressBidsByClientInfoIdWithLock(clientInfo.getId()) > 0) {
             throw new CustomException(ErrorCode.CLIENT_INFO_REQUIRED_AFTER_BID);
         }
@@ -114,7 +114,7 @@ public class ClientService {
         }
 
         boolean complete = ClientInfo.hasRequiredCompanyInfo(
-                request.getCompanyName(), request.getBusinessNumber(), request.getAddress());
+                request.getCompanyName(), request.getBusinessNumber());
         if (!complete && bidRepository.countByAnnouncementCodeWithLock(announcementCode) > 0) {
             throw new CustomException(ErrorCode.CLIENT_INFO_REQUIRED_AFTER_BID);
         }

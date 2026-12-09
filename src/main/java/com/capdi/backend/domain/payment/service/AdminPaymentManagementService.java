@@ -38,6 +38,7 @@ public class AdminPaymentManagementService {
     private final FinancialOperationRepository operations;
     private final FinancialApprovalRepository approvals;
     private final UserRepository users;
+    private final com.capdi.backend.domain.client.repository.ClientRepository guestClients;
     private final ExpertProfileRepository experts;
 
     public Page<PaymentItem> payments(Long actor, Long paymentId, PaymentStatus status, PaymentMethod method,
@@ -99,7 +100,9 @@ public class AdminPaymentManagementService {
     private Page<PaymentItem> mapPaymentPage(Page<Payment> page) {
         List<Payment> content = page.getContent();
         if (content.isEmpty()) return page.map(p -> (PaymentItem) null);
-        Set<Long> userIds = content.stream().map(Payment::getClientUserId).collect(Collectors.toSet());
+        Set<Long> userIds = content.stream().map(Payment::getClientUserId).filter(Objects::nonNull).collect(Collectors.toSet());
+        var guestIds=content.stream().map(Payment::getGuestClientInfoId).filter(Objects::nonNull).distinct().toList();
+        var guestMap=guestIds.isEmpty()?Map.<Long,com.capdi.backend.domain.client.entity.ClientInfo>of():guestClients.findAllById(guestIds).stream().collect(Collectors.toMap(com.capdi.backend.domain.client.entity.ClientInfo::getId,Function.identity()));
         Set<Long> profileIds = content.stream().map(Payment::getExpertProfileId).collect(Collectors.toSet());
         List<ExpertProfile> profileRows = experts.findAllById(profileIds);
         profileRows.stream().map(x -> x.getUser().getId()).forEach(userIds::add);
@@ -124,15 +127,16 @@ public class AdminPaymentManagementService {
         }
         List<PaymentItem> mapped = content.stream().map(p -> {
             User client = userMap.get(p.getClientUserId());
+            var guest=p.getGuestClientInfoId()==null?null:guestMap.get(p.getGuestClientInfoId());
             ExpertProfile profile = profileMap.get(p.getExpertProfileId());
             User expertUser = profile == null ? null : userMap.get(profile.getUser().getId());
             PaymentSettlementDraft draft = draftMap.get(p.getId());
             BigDecimal platform = draft == null
-                    ? p.getAmount().multiply(p.getPlatformFeeRate()).setScale(2, RoundingMode.UNNECESSARY)
+                    ? p.getAmount().multiply(p.getPlatformFeeRate()).setScale(SettlementPolicyV1.VERSION.equals(p.getFeePolicyVersion())?0:2,SettlementPolicyV1.VERSION.equals(p.getFeePolicyVersion())?RoundingMode.DOWN:RoundingMode.UNNECESSARY)
                     : draft.getPlatformAmount();
             BigDecimal expert = draft == null ? p.getAmount().subtract(platform) : draft.getExpertAmount();
             return new PaymentItem(p.getId(), p.getOrderId(), p.getAnnouncementCode(),
-                    new Party(p.getClientUserId(), client == null ? null : client.getName(), null, null),
+                    new Party(p.getClientUserId(),client!=null?client.getName():guest!=null?guest.getRepresentativeName():null,null,guest==null?null:guest.getCompanyName()),
                     new Party(expertUser == null ? null : expertUser.getId(), expertUser == null ? null : expertUser.getName(),
                             p.getExpertProfileId(), profile == null ? null : profile.getBusinessName()),
                     p.getAmount(), p.getCurrency(), p.getMethod(), p.getStatus(), p.getPaidAt(), p.getCreatedAt(),

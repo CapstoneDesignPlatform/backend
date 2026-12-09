@@ -46,6 +46,11 @@ public class FinancialOperation extends BaseTimeEntity {
         o.state=State.READY;o.ntsState=FinancialGateway.NtsState.NOT_SENT;o.failureCode="NONE";o.nextLookupAt=now;
         return o;
     }
+    public boolean isSimulatedPayout(){return kind==FinancialGateway.Kind.PAYOUT && "LOCAL_SIMULATION".equals(providerCode) && "SIMULATION".equals(providerEnvironment);}
+    public void completeSimulation(){
+        if(!isSimulatedPayout() || state!=State.READY || submitClaimed)throw new IllegalStateException("Simulation only");
+        state=State.SUCCEEDED;externalId="simulation_"+UUID.randomUUID();failureCode="SIMULATED_NO_TRANSFER";
+    }
     public boolean busy(Instant now){return leaseUntil!=null && leaseUntil.isAfter(now);}
     public String claim(boolean lookup,Instant now) {
         if(busy(now) || state==State.FAILED || state==State.BLOCKED
