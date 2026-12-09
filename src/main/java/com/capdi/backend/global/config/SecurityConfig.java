@@ -55,6 +55,7 @@ public class SecurityConfig {
                         .requestMatchers("/expert/**").hasRole("EXPERT")
                         .requestMatchers("/files/**").hasRole("EXPERT")
                         .requestMatchers("/users/**").authenticated()
+                        .requestMatchers("/announcements/*/payment-context").authenticated()
                         .requestMatchers("/payments/**", "/announcements/*/payments").hasRole("CLIENT")
                         .requestMatchers(HttpMethod.PATCH, "/announcements/*/bids/*/cancel-selection").hasRole("CLIENT")
                         .anyRequest().permitAll()

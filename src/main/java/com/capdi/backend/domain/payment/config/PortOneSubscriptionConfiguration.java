@@ -23,7 +23,7 @@ public class PortOneSubscriptionConfiguration {
                 || !"SANDBOX".equals(env.getProperty("subscription.portone.environment","DISABLED")))
             throw new IllegalArgumentException("PortOne subscription requires approved SANDBOX configuration");
         String storeId=env.getProperty("payment.portone.store-id");
-        String channelKey=env.getProperty("payment.portone.channel-key");
+        String channelKey=env.getProperty("subscription.portone.channel-key");
         String secret=PortOneSecretFiles.resolve(env,"api-secret");
         long timeoutMs=env.getProperty("subscription.portone.timeout-ms",Long.class,60000L);
         if (timeoutMs<1000 || timeoutMs>120000) throw new IllegalArgumentException("PortOne subscription timeout invalid");

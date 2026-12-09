@@ -7,7 +7,13 @@ services:
     restart: always
     environment:
       SPRING_PROFILES_ACTIVE: prod
-      SPRING_CONFIG_IMPORT: file:/run/secrets/portone/portone-identifiers.local.yml
+      SPRING_CONFIG_IMPORT: file:/run/secrets/portone/portone-identifiers.local.yml,file:/run/secrets/portone/financial-accounts.local.yml
+      PAYMENT_PORTONE_ENABLED: "true"
+      PAYMENT_PORTONE_SANDBOX_APPROVED: "true"
+      PAYMENT_PORTONE_ENVIRONMENT: SANDBOX
+      PAYMENT_PORTONE_WEBHOOK_ENABLED: "false"
+      PAYMENT_PORTONE_EGRESS_PROXY_HOST: portone-egress-proxy
+      PAYMENT_PORTONE_EGRESS_PROXY_PORT: "3128"
       PAYMENT_PORTONE_API_SECRET_FILE: /run/secrets/portone/portone_api_secret
       PAYMENT_PORTONE_WEBHOOK_SECRET_FILE: /run/secrets/portone/portone_webhook_secret
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/capdi_db?serverTimezone=Asia/Seoul&characterEncoding=UTF-8
@@ -39,8 +45,24 @@ services:
     ports:
       - "8080:8080"
     depends_on:
+      portone-egress-proxy:
+        condition: service_healthy
       mysql:
         condition: service_healthy
+    networks:
+      - capdi-net
+
+  portone-egress-proxy:
+    image: ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
+    restart: unless-stopped
+    volumes:
+      - ./deploy/portone/squid.conf:/etc/squid/squid.conf:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3128"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
     networks:
       - capdi-net
 

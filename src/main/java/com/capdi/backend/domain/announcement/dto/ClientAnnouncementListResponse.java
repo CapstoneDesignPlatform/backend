@@ -135,6 +135,9 @@ public class ClientAnnouncementListResponse {
 
         private Long id;
 
+        @JsonProperty("announcement_code")
+        private String announcementCode;
+
         @JsonProperty("registered_at")
         private LocalDate registeredAt;
 
@@ -156,12 +159,22 @@ public class ClientAnnouncementListResponse {
 
         private String status;
 
+        @JsonProperty("progress_step")
+        private int progressStep;
+
+        @JsonProperty("progress_step_label")
+        private String progressStepLabel;
+
+        @JsonProperty("selection_round")
+        private long selectionRound;
+
         @JsonProperty("selected_bid")
         private SelectedBidDto selectedBid;
 
         public static PastAnnouncementDto from(Announcement announcement, Bid selectedBid, ExpertProfile profile) {
             return PastAnnouncementDto.builder()
                     .id(announcement.getId())
+                    .announcementCode(announcement.getAnnouncementCode())
                     .registeredAt(announcement.getCreatedAt().toLocalDate())
                     .industry(announcement.getIndustry().getLabel())
                     .businessOwnerType(announcement.getBusinessOwnerType().getLabel())
@@ -170,6 +183,9 @@ public class ClientAnnouncementListResponse {
                     .capitalScale(announcement.getCapitalScale())
                     .capital(announcement.getCapital())
                     .status(announcement.getStatus().name())
+                    .progressStep(announcement.getProgressStep().getStepNumber())
+                    .progressStepLabel(announcement.getProgressStep().getLabel())
+                    .selectionRound(announcement.getSelectionRound())
                     .selectedBid(selectedBid != null ? SelectedBidDto.from(selectedBid, profile) : null)
                     .build();
         }

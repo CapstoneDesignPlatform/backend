@@ -10,7 +10,11 @@ public final class FinancialWorkflowRequests {
  public record Account(@NotBlank @Pattern(regexp="[A-Z0-9_]{2,40}") String bank,
    @NotBlank @Pattern(regexp="[0-9]{6,30}") String number,@NotBlank @Size(max=100) String holder,
    @NotBlank @Size(max=100) String contactName,@NotBlank @Email @Size(max=200) String contactEmail,
-   @NotBlank @Pattern(regexp="[0-9+ -]{8,30}") String contactPhone) {
+   @NotBlank @Pattern(regexp="[0-9+ -]{8,30}") String contactPhone,
+   @JsonProperty("expected_revision") @PositiveOrZero Long expectedRevision) {
+  public Account(String bank,String number,String holder,String contactName,String contactEmail,String contactPhone) {
+   this(bank,number,holder,contactName,contactEmail,contactPhone,null);
+  }
   @Override public String toString(){return "Account[REDACTED]";}
  }
  public record Enrollment(@JsonProperty("account_id") @NotNull @Positive Long accountId,

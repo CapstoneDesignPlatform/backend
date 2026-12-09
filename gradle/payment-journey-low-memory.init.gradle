@@ -1,0 +1,9 @@
+allprojects {
+    tasks.withType(Test).configureEach {
+        maxParallelForks = 1
+        maxHeapSize = '256m'
+        jvmArgs '-XX:MaxMetaspaceSize=192m', '-XX:MaxDirectMemorySize=64m', '-XX:ActiveProcessorCount=2', '-Xss512k'
+        systemProperty 'spring.datasource.hikari.maximum-pool-size', '5'
+        systemProperty 'api.version', '1.44'
+    }
+}

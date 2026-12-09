@@ -9,6 +9,7 @@ import java.util.Optional;
 import java.util.List;
 
 public interface PaymentRepository extends JpaRepository<Payment, Long>, JpaSpecificationExecutor<Payment> {
+    List<Payment> findByAnnouncementIdAndSelectionRoundOrderByIdDesc(Long announcementId, long selectionRound);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Payment p where p.id = :id")
     Optional<Payment> lockById(@Param("id") Long id);

@@ -52,6 +52,7 @@ public class AnnouncementServiceProgressService {
     private final ExpertFileRepository files;
     private final ExpertFileService fileService;
     private final UserRepository users;
+    private final com.capdi.backend.domain.payment.service.FinancialWorkflowPersistenceService settlement;
 
     @Transactional
     public List<ServiceDeliverableResponse> uploadForExpert(
@@ -271,6 +272,7 @@ public class AnnouncementServiceProgressService {
     private ServiceProgressResponse receive(Announcement announcement) {
         if (announcement.getProgressStep().getStepNumber()
                 == AnnouncementProgressStepEnum.STEP_6_RECEIVED.getStepNumber()) {
+            settlement.initializeAfterReceipt(announcement.getId(), announcement.getSelectionRound());
             return ServiceProgressResponse.from(announcement);
         }
         requireServiceStep(announcement, AnnouncementProgressStepEnum.STEP_5_SERVICE_PERFORMED);
@@ -287,6 +289,7 @@ public class AnnouncementServiceProgressService {
                         List.of(RevisionRequestStatusEnum.OPEN, RevisionRequestStatusEnum.RESUBMITTED))
                 .forEach(request -> request.resolve(now));
         announcement.markServiceReceived(LocalDateTime.now());
+        settlement.initializeAfterReceipt(announcement.getId(), announcement.getSelectionRound());
         return ServiceProgressResponse.from(announcement);
     }
 

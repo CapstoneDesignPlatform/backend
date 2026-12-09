@@ -75,7 +75,12 @@ class PaymentProcessingMySqlIntegrationTest {
     }
     @Container static final MySQLContainer<?> MYSQL=new MySQLContainer<>("mysql:8.4")
             .withDatabaseName("capdi_issue57_processing_test").withUsername("processing57_test")
-            .withPassword(UUID.randomUUID().toString()).withTmpFs(Map.of("/var/lib/mysql","rw"))
+            .withPassword(UUID.randomUUID().toString())
+            // Keep the isolated database bounded when tests share a small host with the service.
+            .withCommand("--innodb-buffer-pool-size=64M", "--performance-schema=OFF", "--max-connections=30")
+            .withTmpFs(Map.of("/var/lib/mysql","rw,size=384m"))
+            .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig()
+                    .withMemory(512L * 1024 * 1024).withMemorySwap(512L * 1024 * 1024))
             .withLabel("capdi.test.scope","issue57-processing-ephemeral");
     @TempDir static Path uploads;
     @DynamicPropertySource static void properties(DynamicPropertyRegistry registry) {
@@ -95,6 +100,8 @@ class PaymentProcessingMySqlIntegrationTest {
     @Autowired EntityManager em;@Autowired JwtUtil jwt;@Autowired FakePaymentGateway fake;@org.springframework.test.context.bean.override.convention.TestBean(name="paymentClock",methodName="testPaymentClock",enforceOverride=true) Clock clock;
     @Autowired @org.springframework.beans.factory.annotation.Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping handlerMapping;
     @MockitoBean GoogleVisionOcrClient vision;@MockitoBean NtsHttpTransport nts;
+    @MockitoSpyBean FinancialVault accountVault;
+    @MockitoSpyBean com.capdi.backend.domain.payment.config.FinancialPolicy accountPolicy;
     @LocalServerPort int port;
     record Fixture(long client,long expert,long payment) { }
     record Reply(int status,JsonNode data) { }
@@ -162,6 +169,179 @@ class PaymentProcessingMySqlIntegrationTest {
     }
     void progress(Fixture f,String step) {
         jdbc.update("UPDATE announcement SET progress_step=? WHERE id=(SELECT announcement_id FROM payments WHERE id=?)",step,f.payment());
+    }
+
+    private void enableAccountCollection() {
+        var isolated=new FinancialVault("account_test",Map.of("account_test",new byte[32]));
+        doReturn(true).when(accountPolicy).sensitiveCollectionApproved();
+        doReturn(true).when(accountVault).available();
+        doAnswer(call->isolated.seal(call.getArgument(0),call.getArgument(1))).when(accountVault).seal(anyString(),anyString());
+        doAnswer(call->isolated.open(call.getArgument(0),call.getArgument(1))).when(accountVault).open(anyString(),anyString());
+    }
+
+    @Test void newSettlementAccountIsEncryptedMaskedOwnedAndNeverStartsPayout() throws Exception {
+        enableAccountCollection();Fixture f=order(PaymentMethod.CARD);
+        String base="/expert/me/settlement-accounts";
+        var body=Map.<String,Object>of("bank","KB","number","123456789012","holder","Synthetic Holder",
+            "contactName","Synthetic Contact","contactEmail","account@example.test","contactPhone","01000000000","expected_revision",0);
+        Reply settings=send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.GET,"/expert/me/settlement-account-settings",null,null);
+        assertThat(settings.status()).isEqualTo(200);
+        assertThat(settings.data().path("registration_enabled").asBoolean()).isTrue();
+        assertThat(settings.data().path("payout_provider_available").asBoolean()).isFalse();
+        Reply saved=send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.POST,base,body,null);
+        assertThat(saved.status()).isEqualTo(200);
+        long id=saved.data().path("id").asLong();
+        assertThat(saved.data().path("masked_number").asText()).isEqualTo("****9012");
+        assertThat(saved.data().path("bank").asText()).isEqualTo("KB");
+        assertThat(saved.data().path("holder").asText()).isEqualTo("Synthetic Holder");
+        assertThat(saved.data().path("state").asText()).isEqualTo("UNVERIFIED");
+        assertThat(saved.data().path("kyc_verified").asBoolean()).isFalse();
+        assertThat(saved.data().toString()).doesNotContain("123456789012","encrypted_details");
+        String stored=jdbc.queryForObject("SELECT encrypted_details FROM expert_settlement_accounts WHERE id=?",String.class,id);
+        assertThat(stored).startsWith("account_test:").doesNotContain("123456789012","Synthetic Holder","account@example.test");
+        assertThat(send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.GET,base+"/"+id,null,null).data().path("holder").asText()).isEqualTo("Synthetic Holder");
+        Reply history=send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.GET,base,null,null);
+        assertThat(history.status()).isEqualTo(200);
+        assertThat(history.data().size()).isEqualTo(1);
+        assertThat(history.data().toString()).doesNotContain("123456789012");
+        Fixture other=order(PaymentMethod.CARD);
+        assertThat(send(other.expert(),UserTypeEnum.EXPERT,HttpMethod.GET,base+"/"+id,null,null).status()).isEqualTo(403);
+        assertThat(send(other.expert(),UserTypeEnum.EXPERT,HttpMethod.GET,base,null,null).data().size()).isZero();
+        assertThat(send(f.client(),UserTypeEnum.CLIENT,HttpMethod.POST,base,body,null).status()).isEqualTo(403);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM financial_operations WHERE account_id=?",Long.class,id)).isZero();
+    }
+
+    @Test void newSettlementAccountDeduplicatesLostResponsesAndRejectsStaleChanges() throws Exception {
+        enableAccountCollection();Fixture f=order(PaymentMethod.CARD);
+        var body=new HashMap<String,Object>(Map.of("bank","KB","number","123456789012","holder","Synthetic Holder",
+            "contactName","Synthetic Contact","contactEmail","account@example.test","contactPhone","01000000000","expected_revision",0));
+        String base="/expert/me/settlement-accounts";
+        Reply first=send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.POST,base,body,null);
+        Reply duplicate=send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.POST,base,body,null);
+        assertThat(first.status()).isEqualTo(200);assertThat(duplicate.status()).isEqualTo(200);
+        assertThat(duplicate.data().path("id").asLong()).isEqualTo(first.data().path("id").asLong());
+        assertThat(duplicate.data().path("account_revision").asLong()).isEqualTo(1);
+        body.put("number","998877665544");
+        assertThat(send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.POST,base,body,null).status()).isEqualTo(409);
+        body.put("expected_revision",1);
+        Reply changed=send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.POST,base,body,null);
+        assertThat(changed.status()).isEqualTo(200);
+        assertThat(changed.data().path("account_revision").asLong()).isEqualTo(2);
+        assertThat(changed.data().path("masked_number").asText()).isEqualTo("****5544");
+        body.put("bank","NOT_A_BANK");body.put("expected_revision",2);
+        assertThat(send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.POST,base,body,null).status()).isEqualTo(400);
+        Reply history=send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.GET,base,null,null);
+        assertThat(history.data().size()).isEqualTo(2);
+        assertThat(history.data().get(0).path("id").asLong()).isEqualTo(changed.data().path("id").asLong());
+    }
+
+    @Test void newSettlementAccountCollectionFailsClosedUntilEncryptionIsReady() throws Exception {
+        Fixture f=order(PaymentMethod.CARD);
+        var body=Map.<String,Object>of("bank","KB","number","123456789012","holder","Synthetic Holder",
+            "contactName","Synthetic Contact","contactEmail","account@example.test","contactPhone","01000000000","expected_revision",0);
+        Reply settings=send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.GET,"/expert/me/settlement-account-settings",null,null);
+        assertThat(settings.status()).isEqualTo(200);
+        assertThat(settings.data().path("registration_enabled").asBoolean()).isFalse();
+        assertThat(send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.POST,"/expert/me/settlement-accounts",body,null).status()).isEqualTo(503);
+    }
+
+    @Test void newJourneyRecoversOnlyOwnedCurrentOrderWithoutCreatingAnything() throws Exception {
+        Fixture f=order(PaymentMethod.CARD); long attempt=ready(f);
+        String code=payments.findById(f.payment()).orElseThrow().getAnnouncementCode();
+        String route="/announcements/"+code+"/payment-context";
+        Reply payer=send(f.client(),UserTypeEnum.CLIENT,HttpMethod.GET,route,null,null);
+        assertThat(payer.status()).isEqualTo(200);
+        assertThat(payer.data().path("payment").path("payment_id").asLong()).isEqualTo(f.payment());
+        assertThat(payer.data().path("attempt").path("attempt_id").asLong()).isEqualTo(attempt);
+        assertThat(payer.data().path("pg_payment_id").asText()).isEqualTo("capdi_"+ref(attempt).attemptKey());
+        assertThat(payer.data().path("progress_step").asInt()).isEqualTo(3);
+        assertThat(countAttempts(f.payment())).isEqualTo(1);
+        Reply expert=send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.GET,route,null,null);
+        assertThat(expert.status()).isEqualTo(200);
+        assertThat(expert.data().path("attempt").isNull()).isTrue();
+        assertThat(expert.data().path("pg_payment_id").isNull()).isTrue();
+        Fixture other=order(PaymentMethod.CARD);
+        assertThat(send(other.client(),UserTypeEnum.CLIENT,HttpMethod.GET,route,null,null).status()).isEqualTo(403);
+        assertThat(send(other.expert(),UserTypeEnum.EXPERT,HttpMethod.GET,route,null,null).status()).isEqualTo(403);
+        assertThat(send(null,null,HttpMethod.GET,route,null,null).status()).isEqualTo(401);
+        assertThat(progress(f)).isEqualTo("STEP_3_EXPERT_SELECTION");
+    }
+
+    @Autowired FinancialWorkflowPersistenceService journeySettlement;
+
+    @Test void newJourneyUnpaidLegacyReceiptNeverCreatesSettlementOrPayout() throws Exception {
+        Fixture f=order(PaymentMethod.CARD);
+        var payment=payments.findById(f.payment()).orElseThrow();
+        progress(f,"STEP_6_RECEIVED");
+        new TransactionTemplate(manager).executeWithoutResult(tx ->
+            journeySettlement.initializeAfterReceipt(payment.getAnnouncementId(),payment.getSelectionRound()));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM settlement_balances WHERE payment_id=?",Long.class,f.payment())).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM payment_settlement_drafts WHERE payment_id=?",Long.class,f.payment())).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM financial_ledger_entries WHERE payment_id=?",Long.class,f.payment())).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM financial_operations WHERE payment_id=?",Long.class,f.payment())).isZero();
+    }
+
+    @Autowired com.capdi.backend.domain.announcement.repository.AnnouncementDeliverableRepository journeyDeliverables;
+
+    @Test void newJourneyFinalReceiptCreatesOneNinetyTenSettlementAndNeverSubmitsPayout() throws Exception {
+        Fixture f=order(PaymentMethod.CARD); long attempt=ready(f);
+        assertThat(confirm(f,attempt,"receipt-payment").data().path("payment_status").asText()).isEqualTo("PAID");
+        var payment=payments.findById(f.payment()).orElseThrow();
+        String route="/announcements/"+payment.getAnnouncementCode();
+        assertThat(send(f.client(),UserTypeEnum.CLIENT,HttpMethod.GET,route+"/payment-context",null,null)
+            .data().path("settlement").path("state").asText()).isEqualTo("AWAITING_RECEIPT");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM settlement_balances WHERE payment_id=?",Long.class,f.payment())).isZero();
+        new TransactionTemplate(manager).executeWithoutResult(tx->{
+            var a=announcements.findById(payment.getAnnouncementId()).orElseThrow();
+            var profile=profiles.findById(payment.getExpertProfileId()).orElseThrow();
+            var file=expertFiles.saveAndFlush(ExpertFile.builder().expertProfile(profile)
+                .originalName("synthetic.pdf").storedName(UUID.randomUUID()+".pdf")
+                .filePath("synthetic/never-read.pdf").fileSize(100L).mimeType(MimeTypeEnum.PDF)
+                .fileType(FileTypeEnum.SERVICE_DELIVERABLE).build());
+            journeyDeliverables.saveAndFlush(AnnouncementDeliverable.builder().announcement(a).file(file)
+                .uploadedBy(users.findById(f.expert()).orElseThrow()).documentType(ServiceDeliverableTypeEnum.OTHER)
+                .reviewStatus(DeliverableReviewStatusEnum.PENDING_REVIEW).build());
+            a.markServiceCompleted("Synthetic completed service",java.time.LocalDateTime.now());
+        });
+        assertThat(send(f.client(),UserTypeEnum.CLIENT,HttpMethod.PATCH,route+"/service-receipt",null,null).status()).isEqualTo(200);
+        assertThat(progress(f)).isEqualTo("STEP_6_RECEIVED");
+        assertThat(send(f.client(),UserTypeEnum.CLIENT,HttpMethod.PATCH,route+"/service-receipt",null,null).status()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM settlement_balances WHERE payment_id=?",Long.class,f.payment())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM payment_settlement_drafts WHERE payment_id=?",Long.class,f.payment())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM financial_ledger_entries WHERE payment_id=?",Long.class,f.payment())).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT SUM(signed_amount) FROM financial_ledger_entries WHERE payment_id=?",BigDecimal.class,f.payment())).isEqualByComparingTo("0");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM financial_operations WHERE payment_id=? AND kind='PAYOUT'",Long.class,f.payment())).isZero();
+        Reply context=send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.GET,route+"/payment-context",null,null);
+        assertThat(context.status()).isEqualTo(200);
+        assertThat(context.data().path("settlement").path("state").asText()).isEqualTo("PENDING_EXTERNAL_PROVIDER");
+        assertThat(context.data().path("settlement").path("platform_amount").decimalValue()).isEqualByComparingTo("100");
+        assertThat(context.data().path("settlement").path("expert_amount").decimalValue()).isEqualByComparingTo("900");
+        assertThat(context.data().path("settlement").path("paid").decimalValue()).isEqualByComparingTo("0");
+
+        // A receipt moves the order out of current_announcement. Its stable code must
+        // remain available so the client's ownership guard can reopen the detail.
+        Reply settlementList=send(f.expert(),UserTypeEnum.EXPERT,HttpMethod.GET,"/expert/me/settlements",null,null);
+        assertThat(settlementList.status()).isEqualTo(200);
+        assertThat(settlementList.data().get(0).path("announcement_code").asText()).isEqualTo(payment.getAnnouncementCode());
+        Reply ownedList=send(f.client(),UserTypeEnum.CLIENT,HttpMethod.GET,"/announcements/my",null,null);
+        assertThat(ownedList.status()).isEqualTo(200);
+        assertThat(ownedList.data().path("current_announcement").isNull()).isTrue();
+        JsonNode completed=java.util.stream.StreamSupport.stream(
+                ownedList.data().path("past_announcements").spliterator(),false)
+            .filter(item -> item.path("announcement_code").asText().equals(payment.getAnnouncementCode()))
+            .findFirst().orElseThrow();
+        assertThat(completed.path("progress_step").asInt()).isEqualTo(6);
+        assertThat(completed.path("progress_step_label").asText())
+            .isEqualTo(AnnouncementProgressStepEnum.STEP_6_RECEIVED.getLabel());
+        assertThat(completed.path("selection_round").asLong()).isEqualTo(payment.getSelectionRound());
+        Reply detail=send(f.client(),UserTypeEnum.CLIENT,HttpMethod.GET,route,null,null);
+        assertThat(detail.status()).isEqualTo(200);
+        assertThat(detail.data().path("progress_step").asInt()).isEqualTo(6);
+        Reply files=send(f.client(),UserTypeEnum.CLIENT,HttpMethod.GET,route+"/deliverables",null,null);
+        assertThat(files.status()).isEqualTo(200);
+        assertThat(files.data().size()).isEqualTo(1);
+        assertThat(files.data().get(0).path("review_status").asText()).isEqualTo("ACCEPTED");
+
     }
 
     @Test void orderAndPreparationStayAtStepThreeUntilVerifiedPayment() throws Exception {
