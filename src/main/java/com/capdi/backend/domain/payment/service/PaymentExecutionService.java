@@ -28,9 +28,13 @@ public class PaymentExecutionService {
         return execute(run,()->gateway.fetch(run.reference()));
     }
     public PaymentAttemptResponse reconcileInternal(Long attempt) {
-        var ref=persistence.locate(attempt);return reconcile(ref.user(),ref.payment(),ref.attempt());
+        var ref=persistence.locate(attempt);return ref.actor().isGuest()?reconcileFor(ref.actor(),ref.payment(),ref.attempt()):reconcile(ref.user(),ref.payment(),ref.attempt());
     }
     public PaymentAttemptResponse read(Long user,Long payment,Long attempt) {return persistence.read(user,payment,attempt);}
+    public PaymentAttemptResponse prepareFor(PaymentActor actor,Long payment,String key,PaymentMethod method){var run=persistence.prepareFor(actor,payment,key,method);return execute(run,()->gateway.prepare(run.reference()));}
+    public PaymentAttemptResponse confirmFor(PaymentActor actor,Long payment,Long attempt,String reference){var run=persistence.confirmFor(actor,payment,attempt,reference);return execute(run,()->gateway.confirm(run.reference(),reference));}
+    public PaymentAttemptResponse reconcileFor(PaymentActor actor,Long payment,Long attempt){var run=persistence.lookupFor(actor,payment,attempt);return execute(run,()->gateway.fetch(run.reference()));}
+    public PaymentAttemptResponse readFor(PaymentActor actor,Long payment,Long attempt){return persistence.readFor(actor,payment,attempt);}
     private PaymentAttemptResponse execute(PaymentExecutionPersistenceService.Execution run,Supplier<PaymentGateway.Observation> call) {
         if(!run.run())return run.response();
         PaymentGateway.Observation observation;

@@ -14,12 +14,13 @@ import java.util.*;
 
 @Component
 @RequiredArgsConstructor
-public class GoogleVisionOcrClient {
+public class GoogleVisionOcrClient implements OcrProvider {
     private final VisionClientFactory factory;
     private static final long MAX_BYTES = 10L * 1024 * 1024;
     private static final long TOTAL_NANOS = java.time.Duration.ofSeconds(60).toNanos();
     private static final Feature FEATURE = Feature.newBuilder().setType(Feature.Type.DOCUMENT_TEXT_DETECTION).build();
 
+    @Override
     public String requestOcr(String filePath, MimeTypeEnum mimeType) {
         long started = System.nanoTime();
         try {

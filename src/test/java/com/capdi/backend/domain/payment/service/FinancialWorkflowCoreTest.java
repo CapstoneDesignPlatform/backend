@@ -45,11 +45,14 @@ class FinancialWorkflowCoreTest {
   assertThat(rotated.matchesFingerprint(cipher,"changed",old.fingerprint("synthetic"))).isFalse();
  }
  @ParameterizedTest @ValueSource(strings={"1","9","11","1001","9999999999999"})
- void fractionalWonAllocationsKeepExactSumAndCannotReserve(String amount){
+ void wholeWonAllocationsKeepExactSumAndCanReserve(String amount){
   var b=SettlementBalance.from(payment(amount));
   assertThat(b.platform().add(b.expert())).isEqualByComparingTo(amount);
-  assertThat(b.isHeld()).isTrue();
-  assertThatThrownBy(()->b.reserve(BigDecimal.ONE)).isInstanceOf(IllegalStateException.class);
+  assertThat(b.isHeld()).isFalse();
+  assertThat(b.integralAllocation()).isTrue();
+  assertThat(b.platform()).isEqualByComparingTo(new BigDecimal(amount).multiply(new BigDecimal("0.1")).setScale(0,java.math.RoundingMode.DOWN));
+  b.reserve(b.expert());
+  assertThat(b.available()).isEqualByComparingTo("0");
  }
  @Test void reservationAndPostPayoutRefundProduceRecoverableWithoutNegativeAvailability(){
   var b=SettlementBalance.from(payment("1000"));b.reserve(new BigDecimal("900"));

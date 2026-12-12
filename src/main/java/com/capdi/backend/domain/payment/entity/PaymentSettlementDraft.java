@@ -20,7 +20,7 @@ public class PaymentSettlementDraft extends BaseTimeEntity {
     public static PaymentSettlementDraft create(Payment p) {
         if(p.getId()==null || p.getStatus()!=PaymentStatus.PAID)throw new IllegalArgumentException("Payment not paid");
         var d=new PaymentSettlementDraft();d.paymentId=p.getId();d.expertProfileId=p.getExpertProfileId();
-        d.gross=p.getAmount();d.platformAmount=p.getAmount().multiply(p.getPlatformFeeRate()).setScale(2,java.math.RoundingMode.UNNECESSARY);
+        d.gross=p.getAmount();d.platformAmount=p.getAmount().multiply(p.getPlatformFeeRate()).setScale(SettlementPolicyV1.VERSION.equals(p.getFeePolicyVersion())?0:2,SettlementPolicyV1.VERSION.equals(p.getFeePolicyVersion())?java.math.RoundingMode.DOWN:java.math.RoundingMode.UNNECESSARY);
         d.expertAmount=d.gross.subtract(d.platformAmount);d.policyVersion=p.getFeePolicyVersion();d.state=State.POLICY_HOLD;return d;
     }
 }

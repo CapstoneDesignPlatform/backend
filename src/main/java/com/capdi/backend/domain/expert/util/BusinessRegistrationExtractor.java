@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
 /** Conservative, label-based candidates, never official registration verification. */
 @Component
 public class BusinessRegistrationExtractor {
-    private static final String NUMBER = "사\\h*업\\h*자\\h*등\\h*록\\h*번\\h*호|등\\h*록\\h*번\\h*호";
+    private static final String NUMBER = "(?:" + "사\\h*업\\h*자\\h*등\\h*록\\h*번\\h*호|등\\h*록\\h*번\\h*호" + "|(?i:business\\h*(?:registration\\h*)?(?:number|no\\.?)))";
     private static final String PERSON = "대\\h*표\\h*자(?:\\h*성\\h*명|\\h*명)?|성\\h*명\\h*\\(\\h*대\\h*표\\h*자\\h*\\)";
     private static final String COMPANY = "상\\h*호(?:\\h*명)?(?:\\h*\\(\\h*(?:법\\h*인\\h*명|단\\h*체\\h*명)\\h*\\))?|법\\h*인\\h*명(?:\\h*\\(\\h*단\\h*체\\h*명\\h*\\))?";
     private static final String OPENING = "개\\h*업\\h*(?:연\\h*월\\h*일|일\\h*자|일)";

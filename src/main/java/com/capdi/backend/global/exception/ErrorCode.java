@@ -29,6 +29,9 @@ public enum ErrorCode {
     OCR_FAILED(HttpStatus.BAD_GATEWAY, "OCR 처리에 실패했습니다."),
     OCR_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "OCR 처리 시간이 초과되었습니다."),
     FILE_STORAGE_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "파일 저장에 실패했습니다."),
+    CLIENT_FILE_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE, "Uploaded file exceeds the 10 MB limit."),
+    CLIENT_FILE_ALREADY_ATTACHED(HttpStatus.CONFLICT, "File is already attached to an announcement."),
+    CLIENT_FILE_LIMIT_REACHED(HttpStatus.CONFLICT, "The maximum number of pending or attached files has been reached."),
 
     // 공통
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "입력값이 올바르지 않습니다."),
@@ -85,8 +88,8 @@ public enum ErrorCode {
     NO_BIDS_TO_CLOSE(HttpStatus.CONFLICT, "입찰 신청이 없어 마감할 수 없습니다."),
     ANNOUNCEMENT_NOT_IN_SELECTION_STEP(HttpStatus.CONFLICT, "전문가 선택 가능한 상태의 공고가 아닙니다."),
     ANNOUNCEMENT_INVALID_STATUS_TRANSITION(HttpStatus.CONFLICT, "공고 상태를 변경할 수 없습니다. 취소된 공고는 재개할 수 없으며, 전문가 선정 이후에는 일반 취소가 불가능합니다."),
-    CLIENT_INFO_INCOMPLETE(HttpStatus.CONFLICT,"기업정보(상호명, 사업자등록번호, 주소)를 먼저 입력해주세요."),
-    CLIENT_INFO_REQUIRED_AFTER_BID(HttpStatus.CONFLICT, "입찰이 접수된 공고의 상호명, 사업자등록번호, 주소는 비울 수 없습니다."),
+    CLIENT_INFO_INCOMPLETE(HttpStatus.CONFLICT,"의뢰인의 기업정보(상호명, 사업자등록번호)를 먼저 입력해주세요."),
+    CLIENT_INFO_REQUIRED_AFTER_BID(HttpStatus.CONFLICT, "입찰이 접수된 공고의 상호명과 사업자등록번호는 비울 수 없습니다."),
     GUEST_CLIENT_INFO_SHARED(HttpStatus.CONFLICT, "여러 공고가 공유하는 비회원 기업정보는 수정할 수 없습니다."),
     CODE_GENERATION_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "의뢰 코드 생성에 실패했습니다. 다시 시도해주세요."),
     CURRENT_INDUSTRY_DETAIL_REQUIRED(HttpStatus.BAD_REQUEST, "건설업 관련/비 건설업 관련 선택 시 상세 내용은 필수입니다."),

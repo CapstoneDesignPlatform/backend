@@ -16,6 +16,8 @@ public class AdminAiDocumentAnalysisResponse {
     private long ocrRevision;
     private LocalDateTime analyzedAt;
     private Status status;
+    /** Safe, non-provider-specific diagnostic for FAILED responses; never contains provider text. */
+    private String failureCode;
     private String provider;
     private List<FieldSuggestion> fields;
 

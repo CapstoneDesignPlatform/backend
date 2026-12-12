@@ -26,28 +26,30 @@ public class PaymentOrderService {
 
     // A fresh READ_COMMITTED transaction avoids absent-key gap locks across unrelated clients.
     @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
-    public OrderResult create(Long clientId, String code, String idempotencyKey, PaymentOrderRequest request) {
+    public OrderResult create(Long clientId,String code,String key,PaymentOrderRequest request){return createFor(PaymentActor.member(clientId),code,key,request);}
+    @Transactional(propagation=Propagation.REQUIRES_NEW,isolation=Isolation.READ_COMMITTED)
+    public OrderResult createFor(PaymentActor actor, String code, String idempotencyKey, PaymentOrderRequest request) {
         if (idempotencyKey == null || !idempotencyKey.matches("[A-Za-z0-9._:-]{1,128}")
                 || code == null || request == null || request.getBidId() == null || request.getBidId() <= 0
                 || request.getMethod() == null) throw new CustomException(ErrorCode.INVALID_INPUT);
         // Consistent lock order: payer -> idempotency binding -> announcement -> bids -> payment.
         // Payer lock serializes the same client's key across DIFFERENT announcements.
-        requireClient(clientId, true);
+        actor.require(sources,true);
         String keyHash = hash(idempotencyKey);
         String requestHash = hash("v1\n" + code + "\n" + request.getBidId() + "\n" + request.getMethod().name());
-        var prior = keys.findForUpdate(clientId, keyHash);
+        var prior = (actor.isGuest()?keys.findGuestForUpdate(actor.guestClientInfoId(),keyHash):keys.findForUpdate(actor.userId(),keyHash));
         if (prior.isPresent()) {
             if (!prior.get().getRequestHash().equals(requestHash)) {
                 throw new CustomException(ErrorCode.PAYMENT_IDEMPOTENCY_CONFLICT);
             }
             Payment payment = prior.get().getPayment();
-            if (!payment.getClientUserId().equals(clientId)) throw new CustomException(ErrorCode.FORBIDDEN);
+            if (!actor.owns(payment)) throw new CustomException(ErrorCode.FORBIDDEN);
             // Replay returns the original snapshot. It never starts/retries an external attempt.
             return new OrderResult(PaymentResponse.from(payment), false);
         }
         var announcement = sources.lockAnnouncement(code)
                 .orElseThrow(() -> new CustomException(ErrorCode.ANNOUNCEMENT_NOT_FOUND));
-        if (!clientId.equals(announcement.ownerId())) throw new CustomException(ErrorCode.ANNOUNCEMENT_FORBIDDEN);
+        if (!actor.owns(announcement)) throw new CustomException(ErrorCode.ANNOUNCEMENT_FORBIDDEN);
         if (!"CLOSED".equals(announcement.status())
                 || !AnnouncementProgressStepEnum.STEP_3_EXPERT_SELECTION.name().equals(announcement.progressStep())
                 || announcement.selectionRound() < 1) {
@@ -66,25 +68,27 @@ public class PaymentOrderService {
         Payment payment;
         boolean created = priorPayment.isEmpty();
         if (created) {
-            payment = payments.saveAndFlush(Payment.create(bid.id(), announcement.id(), code, clientId,
-                    expert, amount, request.getMethod(), announcement.selectionRound()));
+            payment = payments.saveAndFlush(actor.isGuest()
+                ?Payment.createGuest(bid.id(),announcement.id(),code,actor.guestClientInfoId(),expert,amount,request.getMethod(),announcement.selectionRound())
+                :Payment.create(bid.id(),announcement.id(),code,actor.userId(),expert,amount,request.getMethod(),announcement.selectionRound()));
         } else {
             payment = priorPayment.get();
             if (payment.getMethod() != request.getMethod() || payment.getAmount().compareTo(amount) != 0
                     || !payment.getExpertProfileId().equals(expert)
-                    || !payment.getClientUserId().equals(clientId)
+                    || !actor.owns(payment)
                     || !payment.getAnnouncementId().equals(announcement.id())) {
                 throw new CustomException(ErrorCode.PAYMENT_ORDER_CONFLICT);
             }
         }
-        keys.saveAndFlush(PaymentIdempotencyKey.bind(clientId, keyHash, requestHash, payment));
+        keys.saveAndFlush(actor.isGuest()?PaymentIdempotencyKey.bindGuest(actor.guestClientInfoId(),keyHash,requestHash,payment):PaymentIdempotencyKey.bind(actor.userId(),keyHash,requestHash,payment));
         return new OrderResult(PaymentResponse.from(payment), created);
     }
 
-    public PaymentResponse get(Long clientId, Long id) {
-        requireClient(clientId, false);
+    public PaymentResponse get(Long clientId,Long id){return getFor(PaymentActor.member(clientId),id);}
+    public PaymentResponse getFor(PaymentActor actor, Long id) {
+        actor.require(sources,false);
         Payment payment = payments.findById(id).orElseThrow(() -> new CustomException(ErrorCode.PAYMENT_NOT_FOUND));
-        if (!payment.getClientUserId().equals(clientId)) throw new CustomException(ErrorCode.FORBIDDEN);
+        if (!actor.owns(payment)) throw new CustomException(ErrorCode.FORBIDDEN);
         return PaymentResponse.from(payment);
     }
 

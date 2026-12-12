@@ -1,6 +1,7 @@
 package com.capdi.backend.domain.admin;
 
 import com.capdi.backend.domain.expert.client.GoogleVisionOcrClient;
+import com.capdi.backend.domain.expert.client.LocalOcrProvider;
 import com.capdi.backend.domain.expert.client.NtsHttpTransport;
 import com.capdi.backend.domain.admin.ai.AiDocumentFieldExtractor;
 import com.capdi.backend.domain.expert.entity.MimeTypeEnum;
@@ -11,6 +12,13 @@ import com.capdi.backend.domain.user.repository.UserRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.font.PDType0Font;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.rendering.ImageType;
+import org.apache.pdfbox.rendering.PDFRenderer;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Tag;
@@ -33,6 +41,8 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import javax.sql.DataSource;
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -57,7 +67,9 @@ import static org.mockito.Mockito.doAnswer;
         "server.address=127.0.0.1", "server.port=18082",
         "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver", "spring.jpa.hibernate.ddl-auto=none",
         "spring.flyway.enabled=true", "spring.flyway.baseline-on-migrate=false", "nts.business.enabled=false",
-        "capdi.ocr.ai.enabled=true"
+        "capdi.ocr.ai.enabled=true", "capdi.ocr.ai.external-documents-allowed=true",
+        "capdi.ocr.ai.gemini-developer.enabled=false", "capdi.ocr.ai.gemini-developer.free-tier-confirmed=false",
+        "OCR_PROVIDER=VISION", "CAPDI_VISION_OCR_ENABLED=true"
 })
 @Import(SyntheticAiDocumentFieldExtractorConfiguration.class)
 class AdminOcrVerificationChromeE2ETest {
@@ -86,9 +98,11 @@ class AdminOcrVerificationChromeE2ETest {
     @Autowired PasswordEncoder passwordEncoder;
     @Autowired DataSource dataSource;
     @Autowired Flyway flyway;
+    @Autowired LocalOcrProvider localOcr;
     @MockitoBean GoogleVisionOcrClient vision;
     @MockitoBean NtsHttpTransport nts;
     private final java.util.concurrent.atomic.AtomicReference<String> nextOcr = new java.util.concurrent.atomic.AtomicReference<>();
+    private final java.util.concurrent.atomic.AtomicBoolean delegateToLocalOcr = new java.util.concurrent.atomic.AtomicBoolean();
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -103,11 +117,12 @@ class AdminOcrVerificationChromeE2ETest {
     void syntheticOcrDocumentsRenderThroughLocalChromeAndIsolatedMysql() throws Exception {
         try (var connection = dataSource.getConnection()) {
             assertThat(connection.getCatalog()).isEqualTo("capdi_ocr_chrome_e2e");
-            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("42");
+            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("47");
         }
         assertThat(serverPort).isEqualTo(18082);
         doAnswer(call -> {
             if (call.getArgument(1) != MimeTypeEnum.PDF) throw new AssertionError("Only synthetic PDF OCR is permitted");
+            if (delegateToLocalOcr.get()) return localOcr.requestOcr(call.getArgument(0), call.getArgument(1));
             String result = nextOcr.getAndSet(null);
             if (result == null) throw new AssertionError("Unexpected OCR provider call");
             return result;
@@ -195,10 +210,103 @@ class AdminOcrVerificationChromeE2ETest {
     }
 
     @Test
+    void realTesseractUploadPersistsOcrAndAdminRuleAndAiApisUseCurrentRevision() throws Exception {
+        String executable = System.getenv("CAPDI_TESSERACT_EXECUTABLE");
+        String tessdata = System.getenv("TESSDATA_PREFIX");
+        Path font = Path.of(System.getenv().getOrDefault("CAPDI_TEST_KOREAN_FONT", "C:/Windows/Fonts/malgun.ttf"));
+        org.junit.jupiter.api.Assumptions.assumeTrue(executable != null && Files.isRegularFile(Path.of(executable)),
+                "Real Tesseract executable is required for this integration test");
+        org.junit.jupiter.api.Assumptions.assumeTrue(tessdata != null && Files.isDirectory(Path.of(tessdata)),
+                "Real kor+eng tessdata is required for this integration test");
+        org.junit.jupiter.api.Assumptions.assumeTrue(Files.isRegularFile(font), "Synthetic Korean PDF font is unavailable");
+        delegateToLocalOcr.set(true);
+        doAnswer(call -> {
+            if (call.getArgument(1) != MimeTypeEnum.PDF) throw new AssertionError("Only synthetic PDF OCR is permitted");
+            return localOcr.requestOcr(call.getArgument(0), call.getArgument(1));
+        }).when(vision).requestOcr(anyString(), any());
+        seedAdmin();
+        SyntheticAiDocumentFieldExtractorConfiguration.AVAILABILITY_CHECKS.set(0);
+        SyntheticAiDocumentFieldExtractorConfiguration.RESULT_SCENARIO.set(0);
+
+        Session expert = signupExpert("REAL_LOCAL_OCR");
+        byte[] businessPdf = textPdf(List.of(
+                "Business Registration Number: 123-45-67891",
+                "\uC0C1\uD638: CAPDI SYNTHETIC COMPANY",
+                "\uB300\uD45C\uC790: OCR OWNER",
+                "2024-02-29"));
+        exportSyntheticDockerFixture(businessPdf);
+        long businessFile = upload(expert, "BUSINESS_REGISTRATION", businessPdf);
+        json(expert, HttpMethod.POST, "/files/" + businessFile + "/ocr", null, 200);
+        JsonNode persistedOcr = json(expert, HttpMethod.GET, "/files/" + businessFile + "/ocr", null, 200).path("data");
+        assertThat(persistedOcr.path("status").asText()).isEqualTo("SUCCEEDED");
+        assertThat(persistedOcr.path("revision").asLong()).isEqualTo(1L);
+        assertThat(persistedOcr.path("text").asText()).contains("123", "2024");
+        String ocrText = persistedOcr.path("text").asText();
+
+        JsonNode business = json(expert, HttpMethod.POST, "/expert/me/business-registration-info",
+                Map.of("file_id", businessFile, "business_number", BUSINESS_NUMBER,
+                        "representative_name", "OCR OWNER", "company_name", "CAPDI SYNTHETIC COMPANY"), 200).path("data");
+        long certificateFile = upload(expert, "CERTIFICATE", textPdf(List.of(
+                "Certificate name: \uC138\uBB34\uC0AC",
+                "Certificate number: SYN-CERT-REAL-001",
+                "Issuing authority: Synthetic Credential Board",
+                "Issue date: 2024-02-29",
+                "Expiry date: 2030-02-28")));
+        json(expert, HttpMethod.POST, "/files/" + certificateFile + "/ocr", null, 200);
+        JsonNode certificateOcr = json(expert, HttpMethod.GET, "/files/" + certificateFile + "/ocr", null, 200).path("data");
+        assertThat(certificateOcr.path("status").asText()).isEqualTo("SUCCEEDED");
+        assertThat(certificateOcr.path("revision").asLong()).isEqualTo(1L);
+        json(expert, HttpMethod.POST, "/expert/me/certificates", Map.of(
+                "certificate_name", "\uC138\uBB34\uC0AC", "certificate_number", "SYN-CERT-REAL-001",
+                "issue_date", "2024-02-29", "expiry_date", "2030-02-28", "owner_name", "OCR OWNER",
+                "file_id", certificateFile), 200);
+        json(expert, HttpMethod.POST, "/expert/me/verification-requests", Map.of("specialty", "\uC138\uBB34\uC0AC"), 200);
+        JsonNode profile = json(expert, HttpMethod.GET, "/expert/me/profile", null, 200).path("data");
+        long userId = profile.at("/user/id").asLong();
+        Session admin = adminSession();
+        JsonNode detail = json(admin, HttpMethod.GET, "/admin/experts/" + userId, null, 200).path("data");
+        assertThat(detail.path("reviewVersion").asLong()).isEqualTo(1L);
+        assertThat(detail.path("reviewDocumentsCurrent").asBoolean()).isTrue();
+
+        JsonNode rules = json(admin, HttpMethod.GET, "/admin/experts/" + userId + "/files/" + businessFile
+                + "/document-verification?expectedVersion=1", null, 200).path("data");
+        assertThat(rules.path("ocrStatus").asText()).isEqualTo("SUCCEEDED");
+        assertThat(rules.path("ocrRevision").asLong()).isEqualTo(1L);
+        assertThat(rules.path("reviewVersion").asLong()).isEqualTo(1L);
+        assertThat(rules.path("fileId").asLong()).isEqualTo(businessFile);
+        assertThat(rules.path("fields").isArray()).isTrue();
+        assertThat(rules.path("requiresHumanReview").asBoolean()).isTrue();
+        assertThat(field(rules, "businessNumber").path("comparisonStatus").asText()).isEqualTo("MATCH");
+        assertThat(field(rules, "companyName").path("comparisonStatus").asText()).isEqualTo("MATCH");
+        assertThat(field(rules, "representativeName").path("comparisonStatus").asText()).isEqualTo("MATCH");
+        assertThat(field(rules, "openingDate").path("comparisonStatus").asText()).isEqualTo("MISSING");
+        assertThat(business.path("id").asLong()).isPositive();
+        JsonNode certificateRules = json(admin, HttpMethod.GET, "/admin/experts/" + userId + "/files/" + certificateFile
+                + "/document-verification?expectedVersion=1", null, 200).path("data");
+        assertThat(certificateRules.path("ocrStatus").asText()).isEqualTo("SUCCEEDED");
+        assertThat(certificateRules.path("ocrRevision").asLong()).isEqualTo(1L);
+
+        String aiPath = "/admin/experts/" + userId + "/files/" + businessFile
+                + "/document-verification/ai-assist?expectedVersion=1";
+        JsonNode aiUnavailable = json(admin, HttpMethod.POST, aiPath, null, 200).path("data");
+        assertThat(aiUnavailable.path("status").asText()).isEqualTo("NOT_CONFIGURED");
+        JsonNode ai = json(admin, HttpMethod.POST, aiPath, null, 200).path("data");
+        assertThat(ai.path("ocrRevision").asLong()).isEqualTo(1L);
+        assertThat(ai.path("reviewVersion").asLong()).isEqualTo(1L);
+        assertThat(ai.path("status").asText()).isEqualTo("COMPLETED");
+        assertThat(field(ai, "openingDate").path("evidenceStatus").asText()).isEqualTo("UNVERIFIABLE");
+        assertThat(field(ai, "openingDate").path("value").asText()).isEqualTo("2024-02-29");
+        assertThat(field(ai, "openingDate").path("evidence").asText()).isNotBlank();
+        JsonNode stillPending = json(expert, HttpMethod.GET, "/expert/me/verification-status", null, 200).path("data");
+        assertThat(stillPending.at("/verification_request/verification_status").asText()).isEqualTo("PENDING");
+        assertThat(ocrText).doesNotContain("SYNTHETIC OCR TEST ONLY");
+    }
+
+    @Test
     void aiAssistApiAndChromeUseOnlySyntheticProviderAndIsolatedMysql() throws Exception {
         try (var connection = dataSource.getConnection()) {
             assertThat(connection.getCatalog()).isEqualTo("capdi_ocr_chrome_e2e");
-            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("42");
+            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("47");
         }
         assertThat(serverPort).isEqualTo(18082);
         doAnswer(call -> {
@@ -210,6 +318,7 @@ class AdminOcrVerificationChromeE2ETest {
         seedAdmin();
         var admin = adminSession();
         SyntheticAiDocumentFieldExtractorConfiguration.AVAILABILITY_CHECKS.set(0);
+        SyntheticAiDocumentFieldExtractorConfiguration.RESULT_SCENARIO.set(0);
 
         Prepared notConfigured = prepareExpert("AI_NOT_CONFIGURED", aiBusinessText("SYNTH_AI_VALID"), certificateText("AI_NOT_CONFIGURED"));
         JsonNode unavailable = aiResponse(admin, notConfigured, notConfigured.businessFileId(), notConfigured.reviewVersion(), 200);
@@ -271,6 +380,7 @@ class AdminOcrVerificationChromeE2ETest {
                 aiBrowserScenario("AI_REJECTED", rejected),
                 aiBrowserScenario("AI_FAILED", failed));
         SyntheticAiDocumentFieldExtractorConfiguration.AVAILABILITY_CHECKS.set(0);
+        SyntheticAiDocumentFieldExtractorConfiguration.RESULT_SCENARIO.set(0);
         runAiChrome(aiScenarios, completed);
     }
 
@@ -354,7 +464,7 @@ class AdminOcrVerificationChromeE2ETest {
         } finally {
             if (vite != null) vite.destroy();
             if (vite != null && !vite.waitFor(5, TimeUnit.SECONDS)) vite.destroyForcibly();
-            deleteTemporaryFile(config); deleteTemporaryFile(script); deleteTemporaryFile(viteLog); deleteTemporaryFile(browserLog);
+            deleteTemporaryFile(config); deleteTemporaryFile(script); if (!"true".equalsIgnoreCase(System.getenv("CAPDI_KEEP_CHROME_LOGS"))) { deleteTemporaryFile(viteLog); deleteTemporaryFile(browserLog); }
         }
     }
 
@@ -512,8 +622,12 @@ class AdminOcrVerificationChromeE2ETest {
     }
 
     private long upload(Session session, String purpose) throws Exception {
+        return upload(session, purpose, syntheticPdf());
+    }
+
+    private long upload(Session session, String purpose, byte[] pdf) throws Exception {
         var body = new LinkedMultiValueMap<String, Object>();
-        var resource = new ByteArrayResource(syntheticPdf()) { @Override public String getFilename() { return "synthetic-e2e.pdf"; } };
+        var resource = new ByteArrayResource(pdf) { @Override public String getFilename() { return "synthetic-e2e.pdf"; } };
         var partHeaders = new HttpHeaders(); partHeaders.setContentType(MediaType.APPLICATION_PDF);
         body.add("file", new HttpEntity<>(resource, partHeaders)); body.add("purpose", purpose);
         var headers = headers(session); headers.setContentType(MediaType.MULTIPART_FORM_DATA);
@@ -540,10 +654,54 @@ class AdminOcrVerificationChromeE2ETest {
         }
     }
 
+    private byte[] textPdf(List<String> lines) throws IOException {
+        Path fontPath = Path.of(System.getenv().getOrDefault("CAPDI_TEST_KOREAN_FONT", "C:/Windows/Fonts/malgun.ttf"));
+        try (var document = new PDDocument(); var bytes = new ByteArrayOutputStream()) {
+            document.getDocumentInformation().setTitle("SYNTHETIC TEST ONLY");
+            PDPage page = new PDPage(PDRectangle.A4);
+            document.addPage(page);
+            var font = PDType0Font.load(document, fontPath.toFile());
+            try (var content = new PDPageContentStream(document, page)) {
+                content.beginText();
+                content.setFont(font, 18);
+                content.newLineAtOffset(48, 780);
+                for (int i = 0; i < lines.size(); i++) {
+                    if (i > 0) content.newLineAtOffset(0, -36);
+                    content.showText(lines.get(i));
+                }
+                content.endText();
+            }
+            document.save(bytes);
+            return bytes.toByteArray();
+        }
+    }
+
+    private void exportSyntheticDockerFixture(byte[] pdf) throws IOException {
+        String pdfOutput = System.getenv("CAPDI_TEST_SYNTHETIC_PDF_OUT");
+        String pngOutput = System.getenv("CAPDI_TEST_SYNTHETIC_PNG_OUT");
+        if (pdfOutput == null || pdfOutput.isBlank() || pngOutput == null || pngOutput.isBlank()) return;
+        Path pdfPath = Path.of(pdfOutput);
+        Path pngPath = Path.of(pngOutput);
+        Files.createDirectories(pdfPath.getParent());
+        Files.createDirectories(pngPath.getParent());
+        Files.write(pdfPath, pdf);
+        try (var document = Loader.loadPDF(pdf)) {
+            BufferedImage image = new PDFRenderer(document).renderImageWithDPI(0, 200, ImageType.RGB);
+            try { ImageIO.write(image, "png", pngPath.toFile()); }
+            finally { image.flush(); }
+        }
+    }
+
     private JsonNode json(Session session, HttpMethod method, String path, Object body, int expected) throws Exception {
         var response = http.exchange(base() + path, method, new HttpEntity<>(body, headers(session)), String.class);
-        assertThat(response.getStatusCode().value()).as("synthetic fixture API status").isEqualTo(expected);
+        assertThat(response.getStatusCode().value()).as("synthetic fixture API status for " + method + " " + path
+                + " response=" + response.getBody()).isEqualTo(expected);
         return mapper.readTree(response.getBody());
+    }
+
+    private JsonNode field(JsonNode response, String name) {
+        for (JsonNode item : response.path("fields")) if (name.equals(item.path("field").asText())) return item;
+        throw new AssertionError("Expected field not present: " + name);
     }
 
     private HttpHeaders headers(Session session) {

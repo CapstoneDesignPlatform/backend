@@ -26,10 +26,11 @@ public class PaymentJourneyService {
     private final PaymentSourceRepository sources;
     private final FinancialGateway financialGateway;
     private final JdbcTemplate jdbc;
+    private final SandboxSettlementService sandbox;
 
     public record Settlement(String state, BigDecimal gross, BigDecimal platform_amount,
         BigDecimal expert_amount, BigDecimal paid, BigDecimal reserved, BigDecimal available,
-        String policy_version) {}
+        String policy_version,boolean simulated) {}
     public record Context(String announcement_code, long selection_round, int progress_step,
         PaymentResponse payment, PaymentAttemptResponse attempt, String pg_payment_id,
         Settlement settlement) {}
@@ -46,7 +47,7 @@ public class PaymentJourneyService {
         var p = payments.findByAnnouncementIdAndSelectionRoundOrderByIdDesc(a.getId(), a.getSelectionRound())
             .stream().findFirst().orElse(null);
         if (p == null) return new Context(code, a.getSelectionRound(), a.getProgressStep().getStepNumber(),
-            null, null, null, new Settlement("PAYMENT_REQUIRED", null, null, null, null, null, null, null));
+            null, null, null, new Settlement("PAYMENT_REQUIRED", null, null, null, null, null, null, null,false));
         if (role.equals("CLIENT") && !Objects.equals(user, p.getClientUserId())) throw forbidden();
         if (role.equals("EXPERT") && !Objects.equals(p.getExpertProfileId(), sources.expertProfileId(user).orElse(null))) throw forbidden();
         var attempt = p.getActiveAttemptId() == null ? null : attempts.findById(p.getActiveAttemptId())
@@ -58,9 +59,19 @@ public class PaymentJourneyService {
             settlement(a, p));
     }
 
+    public Context readGuest(PaymentActor actor,String code){
+        actor.require(sources,false);
+        var a=announcements.findByAnnouncementCode(code).orElseThrow(()->new CustomException(ErrorCode.ANNOUNCEMENT_NOT_FOUND));
+        if(!actor.isGuest() || !a.isGuestOwnedBy(actor.verifiedPhone()) || !java.util.Objects.equals(a.getClientInfo().getId(),actor.guestClientInfoId()))throw forbidden();
+        var p=payments.findByAnnouncementIdAndSelectionRoundOrderByIdDesc(a.getId(),a.getSelectionRound()).stream().findFirst().orElse(null);
+        if(p==null)return new Context(code,a.getSelectionRound(),a.getProgressStep().getStepNumber(),null,null,null,new Settlement("PAYMENT_REQUIRED",null,null,null,null,null,null,null,false));
+        if(!actor.owns(p))throw forbidden();
+        var attempt=p.getActiveAttemptId()==null?null:attempts.findById(p.getActiveAttemptId()).filter(x->x.getPayment().getId().equals(p.getId())).orElse(null);
+        return new Context(code,a.getSelectionRound(),a.getProgressStep().getStepNumber(),PaymentResponse.from(p),attempt==null?null:PaymentAttemptResponse.from(attempt,p),attempt==null?null:PortOneV2Gateway.paymentId(attempt.reference()),settlement(a,p));
+    }
     private Settlement settlement(Announcement a, Payment p) {
         if (p.getStatus() != PaymentStatus.PAID)
-            return new Settlement("PAYMENT_REQUIRED", p.getAmount(), null, null, null, null, null, p.getFeePolicyVersion());
+            return new Settlement("PAYMENT_REQUIRED", p.getAmount(), null, null, null, null, null, p.getFeePolicyVersion(),false);
         var b = balances.findByPaymentId(p.getId()).orElse(null);
         String state;
         if (a.getProgressStep().getStepNumber() < 6) state = "AWAITING_RECEIPT";
@@ -71,7 +82,7 @@ public class PaymentJourneyService {
         else if (!financialGateway.canSubmit(FinancialGateway.Kind.PAYOUT)) state = "PENDING_EXTERNAL_PROVIDER";
         else state = "PENDING_REVIEW";
         return new Settlement(state, p.getAmount(), b == null ? null : b.platform(), b == null ? null : b.expert(),
-            b == null ? null : b.getPaid(), b == null ? null : b.getReserved(), b == null ? null : b.available(), p.getFeePolicyVersion());
+            b == null ? null : b.getPaid(), b == null ? null : b.getReserved(), b == null ? null : b.available(), b == null ? p.getFeePolicyVersion() : b.getPolicyVersion(),sandbox.simulated(p.getId()));
     }
     private CustomException forbidden() { return new CustomException(ErrorCode.FORBIDDEN); }
 }

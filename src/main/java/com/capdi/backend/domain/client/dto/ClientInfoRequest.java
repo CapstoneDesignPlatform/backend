@@ -32,6 +32,7 @@ public class ClientInfoRequest {
     private String businessNumber;
 
     @Size(max = 255, message = "주소는 255자까지 입력할 수 있습니다.")
+    @io.swagger.v3.oas.annotations.media.Schema(description = "선택 입력 주소. 입찰 및 의뢰 진행의 필수 조건이 아닙니다.")
     private String address;
 
     @Size(max = 255, message = "홈페이지 주소는 255자까지 입력할 수 있습니다.")

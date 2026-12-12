@@ -10,6 +10,7 @@ public interface FinancialOperationRepository extends JpaRepository<FinancialOpe
  java.util.List<FinancialOperation> findByPaymentIdAndKindAndStateIn(Long payment,com.capdi.backend.domain.payment.gateway.FinancialGateway.Kind kind,java.util.Collection<FinancialOperation.State> states);java.util.Optional<FinancialOperation> findByRefundRequestId(Long refund);
  java.util.List<FinancialOperation> findByRefundRequestIdIn(java.util.Collection<Long> refunds);
  java.util.List<FinancialOperation> findByPaymentIdInAndKindOrderByIdDesc(java.util.Collection<Long> payments,com.capdi.backend.domain.payment.gateway.FinancialGateway.Kind kind);
+ boolean existsByPaymentIdAndProviderCodeAndState(Long payment,String provider,FinancialOperation.State state);
  java.util.Optional<FinancialOperation> findByApprovalId(Long approval);
  java.util.Optional<FinancialOperation> findByInvoiceId(Long invoice);
  java.util.List<FinancialOperation> findBySellerDraftIdOrderByIdDesc(Long seller);

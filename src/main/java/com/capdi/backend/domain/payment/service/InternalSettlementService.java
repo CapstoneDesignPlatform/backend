@@ -21,6 +21,7 @@ public class InternalSettlementService {
  private final ExpertSettlementProfileRepository profiles;private final BusinessRegistrationInfoRepository business;
  private final InternalPayoutRepository payouts;private final FinancialSnapshotGuard snapshotGuard;
  private final SettlementCompletionGuard completionGuard;
+ private final SandboxSettlementService sandbox;
  private final FinancialWorkflowPersistenceService finance;private final EntityManager em;
  public record ProfileView(Long id,long revision,ExpertSettlementProfile.BusinessType business_type,
   Long business_info_id,boolean snapshot_current,boolean bank_verified,boolean kyc_verified){}
@@ -29,7 +30,7 @@ public class InternalSettlementService {
   String execution_state,boolean payout_executable,String reason_code,Long reviewer_id){}
  public record BalanceView(Long payment_id,BigDecimal gross,BigDecimal refunded,BigDecimal platform_amount,
   BigDecimal expert_amount,BigDecimal reserved,BigDecimal paid,BigDecimal recoverable,BigDecimal estimated_available,
-  long version,String calculation_state,boolean payout_executable,String announcement_code){}
+  long version,String calculation_state,boolean payout_executable,String announcement_code,boolean simulated){}
  @Transactional public ProfileView saveProfile(Long user,InternalSettlementRequests.Profile body){
   role(user,"EXPERT",true);Long expert=expert(user);
   var old=profiles.findFirstByExpertProfileIdOrderByRevisionDesc(expert);
@@ -106,7 +107,7 @@ public class InternalSettlementService {
     canonical==null?r.getReasonCode():canonical.getReasonCode(),canonical==null?r.getReviewerId():canonical.getAdminUserId());
  }
  private BalanceView balanceView(SettlementBalance b){return balanceView(b,payments.findById(b.getPaymentId()).orElseThrow(this::missing));}
- private BalanceView balanceView(SettlementBalance b,Payment p){return new BalanceView(b.getPaymentId(),b.getGross(),b.getRefunded(),b.platform(),b.expert(),b.getReserved(),b.getPaid(),b.getRecoverable(),b.available(),b.getVersion(),b.isHeld()||!b.integralAllocation()?"POLICY_HOLD":"ESTIMATED",false,p.getAnnouncementCode());}
+ private BalanceView balanceView(SettlementBalance b,Payment p){return new BalanceView(b.getPaymentId(),b.getGross(),b.getRefunded(),b.platform(),b.expert(),b.getReserved(),b.getPaid(),b.getRecoverable(),b.available(),b.getVersion(),b.isHeld()||!b.integralAllocation()?"POLICY_HOLD":"ESTIMATED",false,p.getAnnouncementCode(),sandbox.simulated(p.getId()));}
  private ProfileView profileView(ExpertSettlementProfile p){return new ProfileView(p.getId(),p.getRevision(),p.getBusinessType(),p.getBusinessInfoId(),current(p),false,false);}
  private boolean current(ExpertSettlementProfile p){
   var latest=profiles.findFirstByExpertProfileIdOrderByRevisionDesc(p.getExpertProfileId());

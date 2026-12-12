@@ -44,6 +44,7 @@ import static org.mockito.ArgumentMatchers.*;
 @Testcontainers
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT, properties={
         "server.address=127.0.0.1",
+        "OCR_PROVIDER=VISION", "CAPDI_VISION_OCR_ENABLED=true",
         "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver", "spring.jpa.hibernate.ddl-auto=none",
         "spring.flyway.enabled=true", "spring.flyway.baseline-on-migrate=false", "nts.business.enabled=true",
         "nts.business.api-key=SYNTHETIC_E2E_NOT_A_REAL_KEY"})
@@ -584,7 +585,7 @@ class ExpertBusinessEndToEndMySqlTest {
         assertThat(files.findById(f.file).orElseThrow().getVerificationStatus().name()).isEqualTo(oldApproval);
         assertThat(profiles.findByUserId(f.session.userId()).orElseThrow().getVerificationStatus().name()).isEqualTo(oldProfile);
         flyway.validate();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("42");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("47");
     }
 
     @ParameterizedTest @ValueSource(strings={"01","02","03"})

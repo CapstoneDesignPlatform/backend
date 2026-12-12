@@ -18,6 +18,13 @@ class BusinessRegistrationExtractorTest {
         assertThat(field.getValue()).isEqualTo("1234567891");
     }
 
+    @Test
+    void supportsEnglishBusinessRegistrationNumberLabelForOcrFallback() {
+        var field = extractor.extract("Business Registration Number: 123-45-67891").getBusinessNumber();
+        assertThat(field.getStatus()).isEqualTo(Status.CANDIDATE);
+        assertThat(field.getValue()).isEqualTo("1234567891");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"", "1234567890", "123456789", "12345678911", "123-45-6789O", "0000000000"})
     void refusesMalformedNumberAndChecksum(String input) {

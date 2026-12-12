@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 @TestConfiguration(proxyBeanMethods = false)
 class SyntheticAiDocumentFieldExtractorConfiguration {
     static final AtomicInteger AVAILABILITY_CHECKS = new AtomicInteger();
+    static final AtomicInteger RESULT_SCENARIO = new AtomicInteger();
 
     @Bean
     AiDocumentFieldExtractor syntheticAiDocumentFieldExtractor() {
@@ -23,11 +24,12 @@ class SyntheticAiDocumentFieldExtractorConfiguration {
 
             @Override
             public List<Suggestion> extract(String documentType, String ocrText, List<String> fieldsToReview) {
-                if (ocrText.contains("SYNTH_AI_FAILURE")) throw new ProviderTimeoutException();
-                if (ocrText.contains("SYNTH_AI_HALLUCINATION")) {
+                int scenario = RESULT_SCENARIO.getAndIncrement();
+                if (scenario == 2) throw new ProviderTimeoutException();
+                if (scenario == 1) {
                     return List.of(new Suggestion("openingDate", "2099-01-01", "2099-01-01"));
                 }
-                if (ocrText.contains("SYNTH_AI_VALID")) {
+                if (scenario == 0) {
                     return List.of(new Suggestion("openingDate", "2024-02-29", "2024-02-29"));
                 }
                 return List.of();

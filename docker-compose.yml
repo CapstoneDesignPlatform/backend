@@ -5,6 +5,7 @@ services:
       dockerfile: Dockerfile
     container_name: capdi-backend
     restart: always
+    mem_limit: ${CAPDI_BACKEND_MEMORY_LIMIT:-2g}
     environment:
       SPRING_PROFILES_ACTIVE: prod
       SPRING_CONFIG_IMPORT: file:/run/secrets/portone/portone-identifiers.local.yml,file:/run/secrets/portone/financial-accounts.local.yml
@@ -31,6 +32,18 @@ services:
       NHN_ALIMTALK_DAILY_LIMIT: ${NHN_ALIMTALK_DAILY_LIMIT:-500}
       GOOGLE_APPLICATION_CREDENTIALS: /app/secrets/google-vision-key.json
       FILE_STORAGE_UPLOAD_DIR: /app/uploads/files
+      OCR_PROVIDER: ${OCR_PROVIDER:-LOCAL}
+      CAPDI_TESSERACT_EXECUTABLE: /usr/bin/tesseract
+      TESSDATA_PREFIX: /usr/share/tesseract-ocr/5/tessdata
+      CAPDI_VISION_OCR_ENABLED: ${CAPDI_VISION_OCR_ENABLED:-false}
+      CAPDI_OCR_AI_ENABLED: ${CAPDI_OCR_AI_ENABLED:-false}
+      CAPDI_OCR_AI_GEMINI_DEVELOPER_ENABLED: ${CAPDI_OCR_AI_GEMINI_DEVELOPER_ENABLED:-false}
+      CAPDI_GEMINI_FREE_TIER_CONFIRMED: ${CAPDI_GEMINI_FREE_TIER_CONFIRMED:-false}
+      CAPDI_GEMINI_DEVELOPER_MODEL: ${CAPDI_GEMINI_DEVELOPER_MODEL:-gemini-3.5-flash-lite}
+      CAPDI_GEMINI_DEVELOPER_DAILY_REQUEST_LIMIT: ${CAPDI_GEMINI_DEVELOPER_DAILY_REQUEST_LIMIT:-20}
+      CAPDI_GEMINI_API_KEY: ${CAPDI_GEMINI_API_KEY:-}
+      CAPDI_OCR_AI_EXTERNAL_DOCUMENTS_ALLOWED: ${CAPDI_OCR_AI_EXTERNAL_DOCUMENTS_ALLOWED:-false}
+      CAPDI_OCR_AI_GEMINI_ENABLED: ${CAPDI_OCR_AI_GEMINI_ENABLED:-false}
       TZ: Asia/Seoul
 
     volumes:
@@ -93,4 +106,3 @@ volumes:
 networks:
   capdi-net:
     driver: bridge
-

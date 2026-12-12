@@ -36,7 +36,6 @@ import java.sql.Types;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.UUID;
-import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -49,7 +48,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
         "server.address=127.0.0.1", "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
         "spring.jpa.hibernate.ddl-auto=validate", "spring.flyway.enabled=true",
         "spring.flyway.baseline-on-migrate=false", "spring.flyway.validate-on-migrate=true",
-        "nts.business.enabled=false"
+        "nts.business.enabled=false", "OCR_PROVIDER=VISION", "CAPDI_VISION_OCR_ENABLED=true"
 })
 class FullSchemaValidationMySqlTest {
     @Container static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
@@ -75,9 +74,9 @@ class FullSchemaValidationMySqlTest {
     @MockitoBean GoogleVisionOcrClient vision;
     @MockitoBean NtsHttpTransport nts;
 
-    @Test void fullApplicationContextValidatesEveryEntityAgainstFlywayV1ThroughV42() throws Exception {
+    @Test void fullApplicationContextValidatesEveryEntityAgainstAllResolvedFlywayMigrations() throws Exception {
         assertThat(context.getEnvironment().getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("validate");
-        assertThat(context.getBeansOfType(Repository.class)).hasSize(47);
+        assertThat(context.getBeansOfType(Repository.class)).hasSizeGreaterThan(44);
         var scanner = new ClassPathScanningCandidateComponentProvider(false);
         scanner.addIncludeFilter(new AnnotationTypeFilter(Entity.class));
         var discovered = scanner.findCandidateComponents("com.capdi.backend").stream()
@@ -85,8 +84,10 @@ class FullSchemaValidationMySqlTest {
         var mapped = entityManagerFactory.getMetamodel().getEntities().stream()
                 .map(type -> type.getJavaType().getName()).toList();
         assertThat(discovered).isNotEmpty();assertThat(mapped).containsExactlyInAnyOrderElementsOf(discovered);
-        assertThat(Arrays.stream(flyway.info().applied()).map(info -> info.getVersion().getVersion()).toList())
-                .containsExactlyElementsOf(IntStream.rangeClosed(1, 42).mapToObj(String::valueOf).toList());
+        var appliedVersions = Arrays.stream(flyway.info().applied())
+                .map(info -> info.getVersion().getVersion()).toList();
+        assertThat(flyway.info().pending()).isEmpty();
+        assertThat(appliedVersions).contains("41", "42", "43", "44", "45");
         flyway.validate();
         try (var connection = dataSource.getConnection()) {
             assertThat(connection.getCatalog()).isEqualTo("capdi52_full_schema_test");

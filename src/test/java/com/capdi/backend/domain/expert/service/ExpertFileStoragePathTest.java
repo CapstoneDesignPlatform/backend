@@ -4,6 +4,7 @@ import com.capdi.backend.domain.expert.client.GoogleVisionOcrClient;
 import com.capdi.backend.domain.expert.entity.ExpertFile;
 import com.capdi.backend.domain.expert.entity.ExpertProfile;
 import com.capdi.backend.domain.expert.repository.BusinessRegistrationInfoRepository;
+import com.capdi.backend.domain.expert.repository.BusinessVerificationRepository;
 import com.capdi.backend.domain.expert.repository.ExpertCertificateRepository;
 import com.capdi.backend.domain.expert.repository.ExpertFileRepository;
 import com.capdi.backend.domain.expert.repository.ExpertProfileRepository;
@@ -150,6 +151,7 @@ class ExpertFileStoragePathTest {
                 .withBean(ExpertProfileRepository.class, () -> mock(ExpertProfileRepository.class))
                 .withBean(ExpertCertificateRepository.class, () -> mock(ExpertCertificateRepository.class))
                 .withBean(BusinessRegistrationInfoRepository.class, () -> mock(BusinessRegistrationInfoRepository.class))
+                .withBean(BusinessVerificationRepository.class, () -> mock(BusinessVerificationRepository.class))
                 .withBean(GoogleVisionOcrClient.class, () -> mock(GoogleVisionOcrClient.class))
                 .withBean(FileVerificationUtil.class, () -> mock(FileVerificationUtil.class))
                 .withBean(PdfSecurityValidator.class, () -> mock(PdfSecurityValidator.class))
