@@ -103,6 +103,9 @@ public class ClientAnnouncementListResponse {
         @JsonProperty("bid_id")
         private Long bidId;
 
+        @JsonProperty("expert_user_id")
+        private Long expertUserId;
+
         @JsonProperty("expert_name")
         private String expertName;
 
@@ -120,6 +123,7 @@ public class ClientAnnouncementListResponse {
         public static BidExpertDto from(Bid bid, ExpertProfile profile) {
             return BidExpertDto.builder()
                     .bidId(bid.getId())
+                    .expertUserId(bid.getExpertUser().getId())
                     .expertName(bid.getExpertUser().getName())
                     .businessName(profile != null ? profile.getBusinessName() : null)
                     .bidAmount(bid.getBidAmount())
@@ -195,6 +199,9 @@ public class ClientAnnouncementListResponse {
     @Builder
     public static class SelectedBidDto {
 
+        @JsonProperty("expert_user_id")
+        private Long expertUserId;
+
         @JsonProperty("expert_name")
         private String expertName;
 
@@ -214,6 +221,7 @@ public class ClientAnnouncementListResponse {
 
         public static SelectedBidDto from(Bid bid, ExpertProfile profile) {
             return SelectedBidDto.builder()
+                    .expertUserId(bid.getExpertUser().getId())
                     .expertName(bid.getExpertUser().getName())
                     .businessName(profile != null ? profile.getBusinessName() : null)
                     .phone(bid.getExpertUser().getPhone())
