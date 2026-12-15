@@ -5,6 +5,8 @@ import com.capdi.backend.domain.user.entity.User;
 import com.capdi.backend.global.entity.BaseTimeEntity;
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
 
@@ -36,8 +38,32 @@ public class Announcement extends BaseTimeEntity {
     private IndustryTypeEnum industry;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 50)
+    @Column(length = 50)
     private AnnouncementPurposeEnum purpose;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(columnDefinition = "json")
+    private ForestryDetails forestry;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "national_heritage", columnDefinition = "json")
+    private NationalHeritageDetails nationalHeritage;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(columnDefinition = "json")
+    private PharmaceuticalDetails pharmaceutical;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "fire_fighting", columnDefinition = "json")
+    private FireFightingDetails fireFighting;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "information_communication", columnDefinition = "json")
+    private InformationCommunicationDetails informationCommunication;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(columnDefinition = "json")
+    private ElectricalDetails electrical;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "business_owner_type", nullable = false, length = 50)
@@ -144,7 +170,14 @@ public class Announcement extends BaseTimeEntity {
         return isGuest() && com.capdi.backend.global.util.PhoneNumbers.sameNumber(clientInfo.getContact(), verifiedPhone);
     }
 
+    public String getPurposeLabel() {
+        return purpose == null ? null : purpose.getLabel();
+    }
+
     public String getDisplayTitle() {
+        if (industry == IndustryTypeEnum.INFORMATION_COMMUNICATION && purpose == null) {
+            return industry.getLabel() + " 진단";
+        }
         return industry.getLabel() + " " + purpose.getLabel();
     }
 }

@@ -33,7 +33,8 @@ public class BusinessOwnerTypeDependentFieldsValidator
                     .addConstraintViolation();
             valid = false;
         }
-        if (req.getCurrentIndustryStatus() != CurrentIndustryStatusEnum.NONE) {
+        boolean requiresCurrentIndustry = req.getIndustry() != null && req.getIndustry().usesCommonForm();
+        if (requiresCurrentIndustry && req.getCurrentIndustryStatus() != CurrentIndustryStatusEnum.NONE) {
             ctx.buildConstraintViolationWithTemplate("창업예정 시 현재 업종은 NONE이어야 합니다.")
                     .addPropertyNode("currentIndustryStatus")
                     .addConstraintViolation();

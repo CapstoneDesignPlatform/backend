@@ -26,6 +26,7 @@ import com.capdi.backend.global.jwt.JwtUtil;
 import com.capdi.backend.global.util.PhoneNumbers;
 import com.capdi.backend.domain.announcement.dto.AnnouncementResponse;
 import lombok.RequiredArgsConstructor;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -70,15 +71,26 @@ public class AnnouncementService {
 
         for (int attempt = 0; attempt < MAX_RETRY_COUNT; attempt++) {
             try {
-                String code = AnnouncementCodeGenerator.next();
-                return save.apply(code);
-            } catch (DataIntegrityViolationException e) {
-                if (attempt == MAX_RETRY_COUNT - 1) {
-                    throw new CustomException(ErrorCode.CODE_GENERATION_FAILED);
+                return save.apply(AnnouncementCodeGenerator.next());
+            } catch (DataIntegrityViolationException failure) {
+                if (!isCodeCollision(failure)) {
+                    throw failure;
                 }
             }
         }
         throw new CustomException(ErrorCode.CODE_GENERATION_FAILED);
+    }
+
+    private boolean isCodeCollision(DataIntegrityViolationException failure) {
+        for (Throwable cause = failure.getCause(); cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConstraintViolationException violation) {
+                String constraint = violation.getConstraintName();
+                // MySQL may qualify the unique key with the table name.
+                return constraint != null && "uk_announcement_code".equalsIgnoreCase(
+                        constraint.substring(constraint.lastIndexOf('.') + 1));
+            }
+        }
+        return false;
     }
 
     public ClientAnnouncementListResponse getClientAnnouncements(Long userId) {

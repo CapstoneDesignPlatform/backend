@@ -36,6 +36,7 @@ public class ClientAnnouncementListResponse {
         @JsonProperty("registered_at")
         private LocalDate registeredAt;
 
+        private String title;
         private String industry;
         private String purpose;
 
@@ -81,8 +82,9 @@ public class ClientAnnouncementListResponse {
                     .id(announcement.getId())
                     .announcementCode(announcement.getAnnouncementCode())
                     .registeredAt(announcement.getCreatedAt().toLocalDate())
+                    .title(announcement.getDisplayTitle())
                     .industry(announcement.getIndustry().getLabel())
-                    .purpose(announcement.getPurpose().getLabel())
+                    .purpose(announcement.getPurposeLabel())
                     .businessOwnerType(announcement.getBusinessOwnerType().getLabel())
                     .requiredLicense(announcement.getRequiredLicense())
                     .capitalScale(announcement.getCapitalScale())
@@ -145,6 +147,7 @@ public class ClientAnnouncementListResponse {
         @JsonProperty("registered_at")
         private LocalDate registeredAt;
 
+        private String title;
         private String industry;
 
         @JsonProperty("business_owner_type")
@@ -180,9 +183,10 @@ public class ClientAnnouncementListResponse {
                     .id(announcement.getId())
                     .announcementCode(announcement.getAnnouncementCode())
                     .registeredAt(announcement.getCreatedAt().toLocalDate())
+                    .title(announcement.getDisplayTitle())
                     .industry(announcement.getIndustry().getLabel())
                     .businessOwnerType(announcement.getBusinessOwnerType().getLabel())
-                    .purpose(announcement.getPurpose().getLabel())
+                    .purpose(announcement.getPurposeLabel())
                     .requiredLicense(announcement.getRequiredLicense())
                     .capitalScale(announcement.getCapitalScale())
                     .capital(announcement.getCapital())

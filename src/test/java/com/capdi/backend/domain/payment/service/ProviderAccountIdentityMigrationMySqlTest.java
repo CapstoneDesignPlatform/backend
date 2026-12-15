@@ -1,5 +1,7 @@
 package com.capdi.backend.domain.payment.service;
 
+import static com.capdi.backend.FlywayAssertions.assertSchemaUpToDate;
+
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Tag;
@@ -75,7 +77,7 @@ class ProviderAccountIdentityMigrationMySqlTest {
 
         var latest = Flyway.configure().dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()).load();
         latest.migrate();
-        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("47");
+        assertSchemaUpToDate(latest);
         latest.migrate(); // Applying the current schema again must be a no-op.
         try (var connection = DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
              var statement = connection.createStatement();
