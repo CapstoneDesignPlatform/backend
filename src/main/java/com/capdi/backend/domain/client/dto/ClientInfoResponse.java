@@ -15,6 +15,7 @@ public class ClientInfoResponse {
     private String companyName;
     private String businessNumber;
     private String representativeName;
+    private String managerName;
     private String contact;
     private String email;
     private String address;
@@ -30,6 +31,7 @@ public class ClientInfoResponse {
                 .companyName(clientInfo.getCompanyName())
                 .businessNumber(clientInfo.getBusinessNumber())
                 .representativeName(clientInfo.getRepresentativeName())
+                .managerName(clientInfo.getManagerName())
                 .contact(clientInfo.getContact())
                 .email(clientInfo.getEmail())
                 .address(clientInfo.getAddress())

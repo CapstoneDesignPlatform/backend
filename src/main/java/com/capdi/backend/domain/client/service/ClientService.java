@@ -34,6 +34,7 @@ public class ClientService {
         ClientInfo clientInfo = ClientInfo.builder()
                 .user(null)
                 .representativeName(request.getRepresentativeName())
+                .managerName(request.getManagerName())
                 .contact(request.getContact())
                 .email(request.getEmail())
                 .companyName(request.getCompanyName())
@@ -58,6 +59,7 @@ public class ClientService {
         ClientInfo clientInfo = ClientInfo.builder()
                 .user(user)
                 .representativeName(request.getRepresentativeName())
+                .managerName(request.getManagerName())
                 .contact(request.getContact())
                 .email(request.getEmail())
                 .companyName(request.getCompanyName())
@@ -139,6 +141,9 @@ public class ClientService {
     }
 
     private void applyClientInfoUpdate(ClientInfo clientInfo, ClientInfoRequest request, String contact) {
+        if (request.getManagerName() != null) {
+            clientInfo.updateManagerName(request.getManagerName());
+        }
         clientInfo.update(
                 request.getCompanyName(),
                 request.getBusinessNumber(),

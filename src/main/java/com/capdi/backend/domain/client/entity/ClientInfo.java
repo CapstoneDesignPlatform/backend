@@ -27,6 +27,9 @@ public class ClientInfo extends BaseTimeEntity {
     @Column(name = "representative_name", nullable = false, length = 50)
     private String representativeName;
 
+    @Column(name = "manager_name", length = 50)
+    private String managerName;
+
     @Column(nullable = false, length = 20)
     private String contact;
 
@@ -64,6 +67,10 @@ public class ClientInfo extends BaseTimeEntity {
         this.address = address;
         this.website = website;
         this.description = description;
+    }
+
+    public void updateManagerName(String managerName) {
+        this.managerName = managerName;
     }
 
     public boolean isComplete() {
