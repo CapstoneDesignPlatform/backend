@@ -1,12 +1,19 @@
 package com.capdi.backend.domain.announcement.dto;
 
 import com.capdi.backend.domain.announcement.entity.Announcement;
+import com.capdi.backend.domain.announcement.entity.FireFightingDetails;
+import com.capdi.backend.domain.announcement.entity.ElectricalDetails;
+import com.capdi.backend.domain.announcement.entity.InformationCommunicationDetails;
+import com.capdi.backend.domain.announcement.entity.ForestryDetails;
+import com.capdi.backend.domain.announcement.entity.NationalHeritageDetails;
+import com.capdi.backend.domain.announcement.entity.PharmaceuticalDetails;
 import com.capdi.backend.domain.announcement.entity.AnnouncementProgressStepEnum;
 import com.capdi.backend.domain.bid.entity.Bid;
 import com.capdi.backend.domain.bid.entity.BidStatusEnum;
 import com.capdi.backend.domain.client.entity.ClientInfo;
 import com.capdi.backend.domain.expert.entity.ExpertProfile;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Builder;
 import lombok.Getter;
 
@@ -25,12 +32,31 @@ public class AnnouncementDetailResponse {
     @JsonProperty("registered_at")
     private LocalDate registeredAt;
 
+    private String title;
     private String industry;
 
     @JsonProperty("business_owner_type")
     private String businessOwnerType;
 
     private String purpose;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private ForestryDetails forestry;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private NationalHeritageDetails nationalHeritage;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private PharmaceuticalDetails pharmaceutical;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private FireFightingDetails fireFighting;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private InformationCommunicationDetails informationCommunication;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private ElectricalDetails electrical;
 
     @JsonProperty("required_license")
     private String requiredLicense;
@@ -97,12 +123,19 @@ public class AnnouncementDetailResponse {
         return AnnouncementDetailResponse.builder()
                 .announcementCode(announcement.getAnnouncementCode())
                 .registeredAt(announcement.getCreatedAt().toLocalDate())
+                .title(announcement.getDisplayTitle())
                 .industry(announcement.getIndustry().getLabel())
                 .businessOwnerType(announcement.getBusinessOwnerType().getLabel())
-                .purpose(announcement.getPurpose().getLabel())
+                .purpose(announcement.getPurposeLabel())
                 .requiredLicense(announcement.getRequiredLicense())
                 .currentIndustry(announcement.getCurrentIndustry() != null
                         ? announcement.getCurrentIndustry().getLabel() : null)
+                .forestry(announcement.getForestry())
+                .nationalHeritage(announcement.getNationalHeritage())
+                .pharmaceutical(announcement.getPharmaceutical())
+                .fireFighting(announcement.getFireFighting())
+                .informationCommunication(announcement.getInformationCommunication())
+                .electrical(announcement.getElectrical())
                 .capitalScale(announcement.getCapitalScale())
                 .capital(announcement.getCapital())
                 .status(announcement.getStatus().name())

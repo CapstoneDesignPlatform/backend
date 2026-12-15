@@ -3,6 +3,7 @@ package com.capdi.backend.domain.announcement.dto;
 import com.capdi.backend.domain.announcement.entity.*;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Builder;
 import lombok.Getter;
 
@@ -18,8 +19,27 @@ public class AnnouncementResponse {
     private Long userId;
     private Long clientInfoId;
     private String announcementCode;
+    private String title;
     private IndustryTypeEnum industry;
     private AnnouncementPurposeEnum purpose;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private ForestryDetails forestry;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private NationalHeritageDetails nationalHeritage;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private PharmaceuticalDetails pharmaceutical;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private FireFightingDetails fireFighting;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private InformationCommunicationDetails informationCommunication;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private ElectricalDetails electrical;
     private BusinessOwnerTypeEnum businessOwnerType;
     private AnnouncementCategoryEnum category;
     private CurrentIndustryStatusEnum currentIndustry;
@@ -40,6 +60,7 @@ public class AnnouncementResponse {
                 .userId(announcement.getUser() == null ? null : announcement.getUser().getId())
                 .clientInfoId(announcement.getClientInfo().getId())
                 .announcementCode(announcement.getAnnouncementCode())
+                .title(announcement.getDisplayTitle())
                 .industry(announcement.getIndustry())
                 .purpose(announcement.getPurpose())
                 .businessOwnerType(announcement.getBusinessOwnerType())
@@ -50,6 +71,12 @@ public class AnnouncementResponse {
                 .jobType(announcement.getJobType())
                 .requiredLicense(announcement.getRequiredLicense())
                 .capital(announcement.getCapital())
+                .forestry(announcement.getForestry())
+                .nationalHeritage(announcement.getNationalHeritage())
+                .pharmaceutical(announcement.getPharmaceutical())
+                .fireFighting(announcement.getFireFighting())
+                .informationCommunication(announcement.getInformationCommunication())
+                .electrical(announcement.getElectrical())
                 .capitalScale(announcement.getCapitalScale())
                 .diagnosisReason(announcement.getDiagnosisReason())
                 .diagnosisReasonDetail(announcement.getDiagnosisReasonDetail())

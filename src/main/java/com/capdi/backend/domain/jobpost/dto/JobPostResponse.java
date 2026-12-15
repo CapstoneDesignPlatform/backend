@@ -137,7 +137,7 @@ public class JobPostResponse {
         return switch (jobType) {
             case LICENSE -> "필요 면허";
             case SURVEY -> "실태 조사";
-            case PERIODIC_REPORT -> "주기적 신고";
+            case PERIODIC_REPORT -> "등록기준 신고";
             case ETC -> "기타";
         };
     }

@@ -5,6 +5,7 @@ import com.capdi.backend.domain.bid.entity.Bid;
 import com.capdi.backend.domain.client.entity.ClientInfo;
 import com.capdi.backend.domain.jobpost.entity.JobPost;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Builder;
 import lombok.Getter;
 
@@ -28,6 +29,25 @@ public class JobPostDetailResponse {
 
     private String title;
     private IndustryTypeEnum industry;
+    private AnnouncementPurposeEnum purpose;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private ForestryDetails forestry;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private NationalHeritageDetails nationalHeritage;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private PharmaceuticalDetails pharmaceutical;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private FireFightingDetails fireFighting;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private InformationCommunicationDetails informationCommunication;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private ElectricalDetails electrical;
 
     @JsonProperty("job_type")
     private JobTypeEnum jobType;
@@ -110,6 +130,13 @@ public class JobPostDetailResponse {
                 .companyName(clientInfo == null ? null : clientInfo.getCompanyName())
                 .title(jobPost.getTitle())
                 .industry(announcement == null ? null : announcement.getIndustry())
+                .purpose(announcement == null ? null : announcement.getPurpose())
+                .forestry(announcement == null ? null : announcement.getForestry())
+                .nationalHeritage(announcement == null ? null : announcement.getNationalHeritage())
+                .pharmaceutical(announcement == null ? null : announcement.getPharmaceutical())
+                .fireFighting(announcement == null ? null : announcement.getFireFighting())
+                .informationCommunication(announcement == null ? null : announcement.getInformationCommunication())
+                .electrical(announcement == null ? null : announcement.getElectrical())
                 .jobType(announcement == null ? null : announcement.getJobType())
                 .jobTypeLabel(resolveJobTypeLabel(announcement == null ? null : announcement.getJobType()))
                 .businessType(announcement == null ? null : announcement.getBusinessOwnerType())
@@ -163,6 +190,13 @@ public class JobPostDetailResponse {
                 .reason(announcement.getDiagnosisReason())
                 .diagnosisReasonDetail(announcement.getDiagnosisReasonDetail())
                 .capital(announcement.getCapital())
+                .purpose(announcement.getPurpose())
+                .forestry(announcement.getForestry())
+                .nationalHeritage(announcement.getNationalHeritage())
+                .pharmaceutical(announcement.getPharmaceutical())
+                .fireFighting(announcement.getFireFighting())
+                .informationCommunication(announcement.getInformationCommunication())
+                .electrical(announcement.getElectrical())
                 .capitalScale(announcement.getCapitalScale())
                 .bidCount(bidCount)
                 .postedAt(announcement.getCreatedAt())
@@ -188,7 +222,7 @@ public class JobPostDetailResponse {
         return switch (jobType) {
             case LICENSE -> "필요 면허";
             case SURVEY -> "실태 조사";
-            case PERIODIC_REPORT -> "주기적 신고";
+            case PERIODIC_REPORT -> "등록기준 신고";
             case ETC -> "기타";
         };
     }

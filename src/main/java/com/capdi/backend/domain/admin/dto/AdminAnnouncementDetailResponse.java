@@ -1,10 +1,17 @@
 package com.capdi.backend.domain.admin.dto;
 
 import com.capdi.backend.domain.announcement.entity.Announcement;
+import com.capdi.backend.domain.announcement.entity.FireFightingDetails;
+import com.capdi.backend.domain.announcement.entity.ElectricalDetails;
+import com.capdi.backend.domain.announcement.entity.InformationCommunicationDetails;
+import com.capdi.backend.domain.announcement.entity.ForestryDetails;
+import com.capdi.backend.domain.announcement.entity.NationalHeritageDetails;
+import com.capdi.backend.domain.announcement.entity.PharmaceuticalDetails;
 import com.capdi.backend.domain.announcement.entity.AnnouncementProgressStepEnum;
 import com.capdi.backend.domain.announcement.entity.AnnouncementStatusEnum;
 import com.capdi.backend.domain.bid.entity.Bid;
 import com.capdi.backend.domain.expert.entity.ExpertProfile;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Builder;
 import lombok.Getter;
 
@@ -26,6 +33,25 @@ public class AdminAnnouncementDetailResponse {
     private String address;
     private String email;
     private String purpose;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private ForestryDetails forestry;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private NationalHeritageDetails nationalHeritage;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private PharmaceuticalDetails pharmaceutical;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private FireFightingDetails fireFighting;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private InformationCommunicationDetails informationCommunication;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private ElectricalDetails electrical;
+    private String title;
     private String industry;
     private String businessOwnerType;
     private String requiredLicense;
@@ -71,11 +97,18 @@ public class AdminAnnouncementDetailResponse {
                 .businessNumber(announcement.getClientInfo().getBusinessNumber())
                 .address(announcement.getClientInfo().getAddress())
                 .email(announcement.isGuest() ? "-" : announcement.getClientInfo().getEmail())
-                .purpose(announcement.getPurpose().name())
+                .purpose(announcement.getPurpose() == null ? null : announcement.getPurpose().name())
+                .title(announcement.getDisplayTitle())
                 .industry(announcement.getIndustry().name())
                 .businessOwnerType(announcement.getBusinessOwnerType().name())
                 .requiredLicense(announcement.getRequiredLicense())
                 .capital(announcement.getCapital())
+                .forestry(announcement.getForestry())
+                .nationalHeritage(announcement.getNationalHeritage())
+                .pharmaceutical(announcement.getPharmaceutical())
+                .fireFighting(announcement.getFireFighting())
+                .informationCommunication(announcement.getInformationCommunication())
+                .electrical(announcement.getElectrical())
                 .capitalScale(announcement.getCapitalScale())
                 .status(announcement.getStatus())
                 .progressStep(announcement.getProgressStep())

@@ -1,5 +1,7 @@
 package com.capdi.backend.domain.admin;
 
+import static com.capdi.backend.FlywayAssertions.assertSchemaUpToDate;
+
 import com.capdi.backend.domain.expert.client.GoogleVisionOcrClient;
 import com.capdi.backend.domain.expert.client.LocalOcrProvider;
 import com.capdi.backend.domain.expert.client.NtsHttpTransport;
@@ -73,6 +75,9 @@ import static org.mockito.Mockito.doAnswer;
 })
 @Import(SyntheticAiDocumentFieldExtractorConfiguration.class)
 class AdminOcrVerificationChromeE2ETest {
+    private static final String PLAYWRIGHT_PACKAGE = System.getenv().getOrDefault(
+            "CAPDI_E2E_PLAYWRIGHT_PACKAGE", Path.of(System.getProperty("user.home"),
+                    ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/package.json").toString());
     private static final String ADMIN_EMAIL = "chrome-ocr-admin@example.test";
     private static final String ADMIN_PASSWORD = "Synthetic-Only-42!";
     private static final String BUSINESS_NUMBER = "1234567891";
@@ -117,7 +122,7 @@ class AdminOcrVerificationChromeE2ETest {
     void syntheticOcrDocumentsRenderThroughLocalChromeAndIsolatedMysql() throws Exception {
         try (var connection = dataSource.getConnection()) {
             assertThat(connection.getCatalog()).isEqualTo("capdi_ocr_chrome_e2e");
-            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("47");
+            assertSchemaUpToDate(flyway);
         }
         assertThat(serverPort).isEqualTo(18082);
         doAnswer(call -> {
@@ -185,7 +190,7 @@ class AdminOcrVerificationChromeE2ETest {
                     ADMIN_EMAIL, ADMIN_PASSWORD, "01000000000", "SYNTHETIC OCR TEST ONLY", BUSINESS_NUMBER,
                     "111-11-11119", COMPANY, REPRESENTATIVE, "Other Synthetic Company", "Other Synthetic Owner",
                     "Candidate Alpha", "Candidate Beta", "Synthetic Credential Board", "SYNTH-CERT-F_CERTIFICATE")));
-            browserBuilder.environment().put("CAPDI_E2E_PLAYWRIGHT_PACKAGE", "C:/Users/Master/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/package.json");
+            browserBuilder.environment().put("CAPDI_E2E_PLAYWRIGHT_PACKAGE", PLAYWRIGHT_PACKAGE);
             Process browser = browserBuilder.start();
             assertThat(browser.waitFor(180, TimeUnit.SECONDS)).isTrue();
             String output = Files.readString(browserLog, StandardCharsets.UTF_8);
@@ -306,7 +311,7 @@ class AdminOcrVerificationChromeE2ETest {
     void aiAssistApiAndChromeUseOnlySyntheticProviderAndIsolatedMysql() throws Exception {
         try (var connection = dataSource.getConnection()) {
             assertThat(connection.getCatalog()).isEqualTo("capdi_ocr_chrome_e2e");
-            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("47");
+            assertSchemaUpToDate(flyway);
         }
         assertThat(serverPort).isEqualTo(18082);
         doAnswer(call -> {
@@ -441,7 +446,7 @@ class AdminOcrVerificationChromeE2ETest {
             browserBuilder.environment().put("CAPDI_E2E_SENSITIVE_MARKERS", mapper.writeValueAsString(List.of(
                     ADMIN_EMAIL, ADMIN_PASSWORD, "SYNTHETIC OCR TEST ONLY", BUSINESS_NUMBER, COMPANY, REPRESENTATIVE,
                     "SYNTH_AI_VALID", "SYNTH_AI_HALLUCINATION", "SYNTH_AI_FAILURE", "2099-01-01")));
-            browserBuilder.environment().put("CAPDI_E2E_PLAYWRIGHT_PACKAGE", "C:/Users/Master/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/package.json");
+            browserBuilder.environment().put("CAPDI_E2E_PLAYWRIGHT_PACKAGE", PLAYWRIGHT_PACKAGE);
             Process browser = browserBuilder.start();
             assertThat(browser.waitFor(150, TimeUnit.SECONDS)).isTrue();
             String output = Files.readString(browserLog, StandardCharsets.UTF_8);

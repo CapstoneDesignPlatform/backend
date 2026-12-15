@@ -23,8 +23,38 @@ public class AnnouncementCreateRequest {
     @NotNull(message = "업종은 필수입니다.")
     private IndustryTypeEnum industry;
 
-    @NotNull(message = "의뢰 목적은 필수입니다.")
     private AnnouncementPurposeEnum purpose;
+
+    @jakarta.validation.Valid
+    private ForestryDetails forestry;
+
+    @jakarta.validation.Valid
+    private NationalHeritageDetails nationalHeritage;
+
+    @jakarta.validation.Valid
+    private PharmaceuticalDetails pharmaceutical;
+
+    @jakarta.validation.Valid
+    private FireFightingDetails fireFighting;
+
+    @jakarta.validation.Valid
+    private InformationCommunicationDetails informationCommunication;
+
+    private ElectricalDetails electrical;
+
+    public AnnouncementPurposeEnum resolvePurpose() {
+        if (industry == IndustryTypeEnum.ELECTRICAL && businessOwnerType == BusinessOwnerTypeEnum.STARTUP) {
+            return AnnouncementPurposeEnum.NEW_REGISTRATION;
+        }
+        if (industry == IndustryTypeEnum.NATIONAL_HERITAGE) {
+            return AnnouncementPurposeEnum.ETC;
+        }
+        if (industry == IndustryTypeEnum.FORESTRY && (businessOwnerType == BusinessOwnerTypeEnum.STARTUP
+                || (forestry != null && forestry.registrationStatus() == ForestryDetails.RegistrationStatus.NO))) {
+            return AnnouncementPurposeEnum.NEW_REGISTRATION;
+        }
+        return purpose;
+    }
 
     @NotNull(message = "사업자 유형은 필수입니다.")
     private BusinessOwnerTypeEnum businessOwnerType;

@@ -36,6 +36,7 @@ public class ClientAnnouncementListResponse {
         @JsonProperty("registered_at")
         private LocalDate registeredAt;
 
+        private String title;
         private String industry;
         private String purpose;
 
@@ -81,8 +82,9 @@ public class ClientAnnouncementListResponse {
                     .id(announcement.getId())
                     .announcementCode(announcement.getAnnouncementCode())
                     .registeredAt(announcement.getCreatedAt().toLocalDate())
+                    .title(announcement.getDisplayTitle())
                     .industry(announcement.getIndustry().getLabel())
-                    .purpose(announcement.getPurpose().getLabel())
+                    .purpose(announcement.getPurposeLabel())
                     .businessOwnerType(announcement.getBusinessOwnerType().getLabel())
                     .requiredLicense(announcement.getRequiredLicense())
                     .capitalScale(announcement.getCapitalScale())
@@ -103,6 +105,9 @@ public class ClientAnnouncementListResponse {
         @JsonProperty("bid_id")
         private Long bidId;
 
+        @JsonProperty("expert_user_id")
+        private Long expertUserId;
+
         @JsonProperty("expert_name")
         private String expertName;
 
@@ -120,6 +125,7 @@ public class ClientAnnouncementListResponse {
         public static BidExpertDto from(Bid bid, ExpertProfile profile) {
             return BidExpertDto.builder()
                     .bidId(bid.getId())
+                    .expertUserId(bid.getExpertUser().getId())
                     .expertName(bid.getExpertUser().getName())
                     .businessName(profile != null ? profile.getBusinessName() : null)
                     .bidAmount(bid.getBidAmount())
@@ -141,6 +147,7 @@ public class ClientAnnouncementListResponse {
         @JsonProperty("registered_at")
         private LocalDate registeredAt;
 
+        private String title;
         private String industry;
 
         @JsonProperty("business_owner_type")
@@ -176,9 +183,10 @@ public class ClientAnnouncementListResponse {
                     .id(announcement.getId())
                     .announcementCode(announcement.getAnnouncementCode())
                     .registeredAt(announcement.getCreatedAt().toLocalDate())
+                    .title(announcement.getDisplayTitle())
                     .industry(announcement.getIndustry().getLabel())
                     .businessOwnerType(announcement.getBusinessOwnerType().getLabel())
-                    .purpose(announcement.getPurpose().getLabel())
+                    .purpose(announcement.getPurposeLabel())
                     .requiredLicense(announcement.getRequiredLicense())
                     .capitalScale(announcement.getCapitalScale())
                     .capital(announcement.getCapital())
@@ -194,6 +202,9 @@ public class ClientAnnouncementListResponse {
     @Getter
     @Builder
     public static class SelectedBidDto {
+
+        @JsonProperty("expert_user_id")
+        private Long expertUserId;
 
         @JsonProperty("expert_name")
         private String expertName;
@@ -214,6 +225,7 @@ public class ClientAnnouncementListResponse {
 
         public static SelectedBidDto from(Bid bid, ExpertProfile profile) {
             return SelectedBidDto.builder()
+                    .expertUserId(bid.getExpertUser().getId())
                     .expertName(bid.getExpertUser().getName())
                     .businessName(profile != null ? profile.getBusinessName() : null)
                     .phone(bid.getExpertUser().getPhone())

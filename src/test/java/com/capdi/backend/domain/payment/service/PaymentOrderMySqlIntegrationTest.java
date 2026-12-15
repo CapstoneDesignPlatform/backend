@@ -1,5 +1,7 @@
 package com.capdi.backend.domain.payment.service;
 
+import static com.capdi.backend.FlywayAssertions.assertSchemaUpToDate;
+
 import com.capdi.backend.domain.announcement.entity.*;
 import com.capdi.backend.domain.announcement.repository.AnnouncementRepository;
 import com.capdi.backend.domain.bid.entity.*;
@@ -287,9 +289,7 @@ class PaymentOrderMySqlIntegrationTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
     @Test void fullFlywayAndHibernateSchemaValidate() {
-        assertThat(flyway.info().applied()).hasSize(47);
-        assertThat(Arrays.stream(flyway.info().applied()).map(i->i.getVersion().getVersion()).toList())
-                .containsExactlyElementsOf(IntStream.rangeClosed(1,47).mapToObj(String::valueOf).toList());
+        assertSchemaUpToDate(flyway);
         flyway.validate();
         assertThat(entityManager.getEntityManagerFactory().getMetamodel().getEntities())
                 .extracting(t->t.getJavaType().getName()).contains(Payment.class.getName(),PaymentAttempt.class.getName(),PaymentIdempotencyKey.class.getName());
