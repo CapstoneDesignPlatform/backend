@@ -20,6 +20,7 @@ public class AdminAnnouncementSummaryResponse {
     private String businessNumber;
     private String clientContact;
     private String purpose;
+    private String title;
     private String industry;
     private AnnouncementStatusEnum status;
     private AnnouncementProgressStepEnum progressStep;
@@ -35,7 +36,8 @@ public class AdminAnnouncementSummaryResponse {
                 .membershipType(announcement.isGuest() ? "비회원" : "회원")
                 .businessNumber(displayBusinessNumber(announcement.getClientInfo().getBusinessNumber()))
                 .clientContact(announcement.getClientInfo().getContact())
-                .purpose(announcement.getPurpose().name())
+                .purpose(announcement.getPurpose() == null ? null : announcement.getPurpose().name())
+                .title(announcement.getDisplayTitle())
                 .industry(announcement.getIndustry().name())
                 .status(announcement.getStatus())
                 .progressStep(announcement.getProgressStep())

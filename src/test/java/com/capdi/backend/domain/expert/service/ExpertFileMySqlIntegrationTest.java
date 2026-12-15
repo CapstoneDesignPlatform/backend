@@ -1,5 +1,7 @@
 package com.capdi.backend.domain.expert.service;
 
+import static com.capdi.backend.FlywayAssertions.assertSchemaUpToDate;
+
 import com.capdi.backend.domain.expert.dto.ExpertCertificateUpdateRequest;
 import com.capdi.backend.domain.expert.entity.CertificateTypeCodeEnum;
 import com.capdi.backend.domain.expert.entity.ExpertCertificate;
@@ -225,11 +227,10 @@ class ExpertFileMySqlIntegrationTest {
     void flywayAppliesAllMigrations() {
         assertThat(MYSQL.getContainerInfo().getHostConfig().getTmpFs()).containsKey("/var/lib/mysql");
         assertThat(MYSQL.getContainerInfo().getConfig().getLabels()).doesNotContainKey("com.docker.compose.project");
-        assertThat(flyway.info().pending()).isEmpty();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("47");
+        assertSchemaUpToDate(flyway);
         flyway.validate();
         System.out.println("ISOLATED_MYSQL container=" + MYSQL.getContainerId() + " url=" + MYSQL.getJdbcUrl()
-                + " transactionManager=" + manager.getClass().getSimpleName() + " migrations=47");
+                + " transactionManager=" + manager.getClass().getSimpleName() + " migrations=" + flyway.info().applied().length);
     }
 
     @Test
@@ -1266,7 +1267,7 @@ class ExpertFileMySqlIntegrationTest {
             jdbc.update("INSERT INTO expert_business_registration_infos(id,expert_profile_id,file_id,business_number,representative_name,company_name,created_at,updated_at) VALUES(1,1,1,'1234567891','LegacyOwner','LegacyCompany',NOW(),NOW())");
             var latest = Flyway.configure().dataSource(legacy.getJdbcUrl(),legacy.getUsername(),legacy.getPassword()).load();
             latest.migrate(); latest.validate();
-            assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("47");
+            assertSchemaUpToDate(latest);
             var row = jdbc.queryForMap("SELECT business_number,opening_date FROM expert_business_registration_infos WHERE id=1");
             assertThat(row.get("business_number")).isEqualTo("1234567891");
             assertThat(row.get("opening_date")).isNull();

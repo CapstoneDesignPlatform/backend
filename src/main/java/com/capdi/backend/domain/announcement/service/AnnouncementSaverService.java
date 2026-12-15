@@ -3,6 +3,9 @@ package com.capdi.backend.domain.announcement.service;
 import com.capdi.backend.domain.announcement.dto.AnnouncementCreateRequest;
 import com.capdi.backend.domain.announcement.dto.AnnouncementCreateResponse;
 import com.capdi.backend.domain.announcement.entity.Announcement;
+import com.capdi.backend.domain.announcement.entity.AnnouncementPurposeEnum;
+import com.capdi.backend.domain.announcement.entity.FireFightingDetails;
+import com.capdi.backend.domain.announcement.entity.JobTypeEnum;
 import com.capdi.backend.global.util.PhoneNumbers;
 import com.capdi.backend.domain.announcement.entity.AnnouncementProgressStepEnum;
 import com.capdi.backend.domain.announcement.repository.AnnouncementRepository;
@@ -57,18 +60,25 @@ public class AnnouncementSaverService {
 
     private AnnouncementCreateResponse persistAnnouncement(
             AnnouncementCreateRequest request, User user, ClientInfo clientInfo, String code) {
+        var purpose = request.resolvePurpose();
         Announcement announcement = Announcement.builder()
                 .user(user)
                 .clientInfo(clientInfo)
                 .announcementCode(code)
                 .industry(request.getIndustry())
-                .purpose(request.getPurpose())
+                .purpose(purpose)
+                .forestry(request.getForestry())
+                .nationalHeritage(request.getNationalHeritage())
+                .pharmaceutical(request.getPharmaceutical())
+                .fireFighting(request.getFireFighting())
+                .informationCommunication(request.getInformationCommunication())
+                .electrical(request.getElectrical())
                 .businessOwnerType(request.getBusinessOwnerType())
                 .category(request.getCategory())
                 .currentIndustry(request.getCurrentIndustryStatus())
                 .currentIndustryDetail(request.getCurrentIndustryDetail())
                 .currentLicense(request.getHeldLicense())
-                .jobType(request.getPurpose().toJobType())
+                .jobType(purpose == null ? JobTypeEnum.ETC : purpose.toJobType())
                 .requiredLicense(request.getRequiredLicense())
                 .capital(request.getCapital())
                 .capitalScale(request.getCapitalScale())
@@ -86,6 +96,10 @@ public class AnnouncementSaverService {
                     request.getAttachmentFileIds());
         }
         events.publishEvent(new AnnouncementCreatedEvent(code));
+        if (purpose == AnnouncementPurposeEnum.SURVEY_RESPONSE && request.getFireFighting() != null
+                && request.getFireFighting().registrationStatus() == FireFightingDetails.RegistrationStatus.UNKNOWN) {
+            return AnnouncementCreateResponse.of(code, "소방 실태조사는 보유 면허가 필요합니다. 등록 보유 여부와 면허 종류를 확인해 주세요.");
+        }
         return AnnouncementCreateResponse.of(code);
     }
 }

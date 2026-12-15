@@ -1,5 +1,7 @@
 package com.capdi.backend.domain.expert.service;
 
+import static com.capdi.backend.FlywayAssertions.assertSchemaUpToDate;
+
 import com.capdi.backend.domain.expert.client.GoogleVisionOcrClient;
 import com.capdi.backend.domain.expert.client.NtsHttpTransport;
 import com.capdi.backend.domain.expert.entity.MimeTypeEnum;
@@ -585,7 +587,7 @@ class ExpertBusinessEndToEndMySqlTest {
         assertThat(files.findById(f.file).orElseThrow().getVerificationStatus().name()).isEqualTo(oldApproval);
         assertThat(profiles.findByUserId(f.session.userId()).orElseThrow().getVerificationStatus().name()).isEqualTo(oldProfile);
         flyway.validate();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("47");
+        assertSchemaUpToDate(flyway);
     }
 
     @ParameterizedTest @ValueSource(strings={"01","02","03"})

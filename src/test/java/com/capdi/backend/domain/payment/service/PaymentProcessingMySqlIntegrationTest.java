@@ -1,5 +1,7 @@
 package com.capdi.backend.domain.payment.service;
 
+import static com.capdi.backend.FlywayAssertions.assertSchemaUpToDate;
+
 import com.capdi.backend.domain.announcement.entity.*;
 import com.capdi.backend.domain.announcement.repository.AnnouncementRepository;
 import com.capdi.backend.domain.bid.entity.*;
@@ -48,7 +50,6 @@ import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.IntStream;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -592,8 +593,7 @@ class PaymentProcessingMySqlIntegrationTest {
         assertThat(fake.prepares).hasValue(0);assertThat(fake.confirms).hasValue(0);assertThat(fake.fetches.get()).isGreaterThanOrEqualTo(1);
     }
     @Test void allEntitiesValidateAgainstLatestFlywayAndCoreIsStillProviderNeutral() {
-        assertThat(Arrays.stream(flyway.info().applied()).map(i->i.getVersion().getVersion()).toList())
-                .containsExactlyElementsOf(IntStream.rangeClosed(1,47).mapToObj(String::valueOf).toList());
+        assertSchemaUpToDate(flyway);
         flyway.validate();
         assertThat(jdbc.queryForObject("SELECT IS_NULLABLE FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='payment_attempts' AND column_name='merchant_id'",String.class)).isEqualTo("YES");
         assertThat(jdbc.queryForObject("SELECT IS_NULLABLE FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='payment_webhook_events' AND column_name='merchant_id'",String.class)).isEqualTo("YES");
